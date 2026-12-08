@@ -1,10 +1,12 @@
 "use client";
 
+import { useState, useTransition } from "react";
 import { CalendarDays, CircleDollarSign, History, UsersRound } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel } from "@/components/ui/Panel";
 import { MetricCard } from "@/components/ui/MetricCard";
+import { getAnalyticsData, type AnalyticsPeriod } from "@/app/actions/analytics";
 
 type AnalyticsData = {
   patientGrowth: string;
@@ -19,7 +21,30 @@ type AnalyticsData = {
   statusBreakdown: { name: string; value: string; tone: string }[];
 };
 
-export function AnalyticsClient({ data }: { data: AnalyticsData }) {
+const PERIODS: { key: AnalyticsPeriod; label: string }[] = [
+  { key: "daily", label: "Daily" },
+  { key: "weekly", label: "Weekly" },
+  { key: "monthly", label: "Monthly" },
+  { key: "yearly", label: "Yearly" },
+];
+
+export function AnalyticsClient({ data: initialData }: { data: AnalyticsData }) {
+  const [data, setData] = useState<AnalyticsData>(initialData);
+  const [period, setPeriod] = useState<AnalyticsPeriod>("monthly");
+  const [isPending, startTransition] = useTransition();
+
+  const handlePeriodChange = (nextPeriod: AnalyticsPeriod) => {
+    setPeriod(nextPeriod);
+    startTransition(async () => {
+      try {
+        const updated = await getAnalyticsData(nextPeriod);
+        setData(updated);
+      } catch (err) {
+        console.error("Failed updating analytics period:", err);
+      }
+    });
+  };
+
   return (
     <div className="page-stack">
       <PageHeader
@@ -27,10 +52,16 @@ export function AnalyticsClient({ data }: { data: AnalyticsData }) {
         description="Understand patient growth, revenue, disease trends, and operational effectiveness."
         action={
           <div className="segmented-control">
-            <button>Daily</button>
-            <button>Weekly</button>
-            <button className="active">Monthly</button>
-            <button>Yearly</button>
+            {PERIODS.map((p) => (
+              <button
+                key={p.key}
+                className={period === p.key ? "active" : ""}
+                onClick={() => handlePeriodChange(p.key)}
+                disabled={isPending}
+              >
+                {p.label}
+              </button>
+            ))}
           </div>
         }
       />
@@ -39,7 +70,7 @@ export function AnalyticsClient({ data }: { data: AnalyticsData }) {
           icon={UsersRound}
           label="Patient growth"
           value={data.patientGrowth}
-          note="vs previous period"
+          note="vs previous month"
           tone="blue"
         />
         <MetricCard
@@ -64,7 +95,7 @@ export function AnalyticsClient({ data }: { data: AnalyticsData }) {
           tone="amber"
         />
       </div>
-      <div className="analytics-grid">
+      <div className="analytics-grid" style={{ opacity: isPending ? 0.65 : 1, transition: "opacity 0.2s" }}>
         <Panel className="chart-panel analytics-wide">
           <div className="panel-heading">
             <div>
@@ -115,44 +146,52 @@ export function AnalyticsClient({ data }: { data: AnalyticsData }) {
             </div>
           </div>
           <div className="analytics-disease-list">
-            {data.diseaseData.map((item) => (
-              <div key={item.name}>
-                <span>
-                  <i style={{ background: item.color }} />
-                  {item.name}
-                </span>
-                <div>
-                  <b style={{ width: `${item.value * 3}%`, background: item.color }} />
+            {data.diseaseData.length === 0 ? (
+              <p style={{ color: "var(--muted)", fontSize: "0.875rem" }}>No disease data recorded yet.</p>
+            ) : (
+              data.diseaseData.map((item) => (
+                <div key={item.name}>
+                  <span>
+                    <i style={{ background: item.color }} />
+                    {item.name}
+                  </span>
+                  <div>
+                    <b style={{ width: `${Math.min(100, item.value * 2.5)}%`, background: item.color }} />
+                  </div>
+                  <strong>{item.value}%</strong>
                 </div>
-                <strong>{item.value}%</strong>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </Panel>
         <Panel>
           <div className="panel-heading">
             <div>
               <span className="panel-kicker">DOCTOR PERFORMANCE</span>
-              <h3>Consultation outcomes</h3>
+              <h3>Consultation activity</h3>
             </div>
           </div>
           <div className="doctor-performance">
-            {data.doctorPerformance.map((doc) => (
-              <div key={doc.name}>
-                <span className="avatar">
-                  {doc.name
-                    .split(" ")
-                    .slice(1)
-                    .map((i) => i[0])
-                    .join("")}
-                </span>
-                <span>
-                  <strong>{doc.name}</strong>
-                  <small>{doc.cases}</small>
-                </span>
-                <b>{doc.score}</b>
-              </div>
-            ))}
+            {data.doctorPerformance.length === 0 ? (
+              <p style={{ color: "var(--muted)", fontSize: "0.875rem" }}>No active doctors registered.</p>
+            ) : (
+              data.doctorPerformance.map((doc, idx) => (
+                <div key={`${doc.name}-${idx}`}>
+                  <span className="avatar">
+                    {doc.name
+                      .split(" ")
+                      .slice(1)
+                      .map((i) => i[0])
+                      .join("")}
+                  </span>
+                  <span>
+                    <strong>{doc.name}</strong>
+                    <small>{doc.cases}</small>
+                  </span>
+                  <b>{doc.score}</b>
+                </div>
+              ))
+            )}
           </div>
         </Panel>
         <Panel>

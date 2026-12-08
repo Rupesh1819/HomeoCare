@@ -54,7 +54,7 @@ const navGroups: { label: string; items: NavItem[] }[] = [
   {
     label: "Clinical",
     items: [
-      { href: "/treatments", label: "Treatments", icon: Stethoscope },
+      { href: "/treatments", label: "Consultation", icon: Stethoscope },
       { href: "/prescriptions", label: "Prescriptions", icon: Pill },
       { href: "/lab-dashboard", label: "Lab Dashboard", icon: FlaskConical },
       { href: "/lab-master", label: "Lab Test Master", icon: FileSpreadsheet },
@@ -73,6 +73,7 @@ const navGroups: { label: string; items: NavItem[] }[] = [
         icon: MessageCircleMore,
       },
       { href: "/staff", label: "Staff Management", icon: BriefcaseMedical },
+      { href: "/privacy", label: "Privacy & Consents", icon: ShieldCheck },
       { href: "/audit", label: "Audit Log", icon: ShieldAlert },
       { href: "/settings", label: "Settings", icon: Settings },
     ],
@@ -82,20 +83,26 @@ const navGroups: { label: string; items: NavItem[] }[] = [
 export function Sidebar({
   open,
   settings,
+  initialRole,
   onClose,
   onLogout,
 }: {
   open: boolean;
   settings?: any;
+  initialRole?: string;
   onClose: () => void;
   onLogout: () => void;
 }) {
   const pathname = usePathname();
-  const [role, setRole] = useState<string>("CLINIC_ADMIN");
+  const [role, setRole] = useState<string>(initialRole || "CLINIC_ADMIN");
 
   useEffect(() => {
+    if (initialRole) {
+      setRole(initialRole);
+      return;
+    }
     getAdminProfile().then(p => setRole(p.role || "CLINIC_ADMIN")).catch(console.error);
-  }, []);
+  }, [initialRole]);
 
   const isActive = (href: string) => {
     if (href === "/") return pathname === "/";
@@ -121,7 +128,7 @@ export function Sidebar({
             </span>
           )}
           <div>
-            <strong>{settings?.name || "Bhagwati Clinic"}</strong>
+            <strong>{settings?.name || "Clinic Settings Pending"}</strong>
             <small>Enterprise</small>
           </div>
           <button className="sidebar-close" onClick={onClose}>
@@ -136,7 +143,7 @@ export function Sidebar({
           <span style={{ textAlign: 'left' }}>
             <small>Current branch</small>
             <strong style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '140px' }}>
-              {settings?.branches?.[0]?.name || "Navgaon Clinic"}
+              {settings?.branchName || settings?.branches?.[0]?.name || "Main Branch"}
             </strong>
           </span>
           <ChevronDown size={15} />
@@ -146,10 +153,16 @@ export function Sidebar({
           {navGroups.map((group) => {
             const filteredItems = group.items.filter((item) => {
               if (role === "LAB_TECHNICIAN") {
-                return item.href === "/" || item.href === "/lab-dashboard" || item.href === "/reports" || item.href === "/patients";
+                return item.href === "/" || item.href === "/lab-dashboard" || item.href === "/lab-master" || item.href === "/reports" || item.href === "/patients";
               }
               if (role === "PHARMACIST") {
                 return item.href === "/" || item.href === "/prescriptions" || item.href === "/inventory";
+              }
+              if (role === "ACCOUNTANT") {
+                return ["/", "/patients", "/billing", "/analytics", "/staff", "/settings"].includes(item.href);
+              }
+              if (role === "RECEPTIONIST") {
+                return !["/audit", "/inventory", "/lab-dashboard", "/lab-master"].includes(item.href);
               }
               if (item.href === "/audit") {
                 return role === "CLINIC_ADMIN" || role === "SUPER_ADMIN";

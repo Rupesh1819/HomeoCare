@@ -11,11 +11,16 @@ export function downloadCSV(data: any[], filename: string) {
   csvRows.push(headers.join(",")); // Header row
 
   for (const row of data) {
-    const values = headers.map(header => {
+    const values = headers.map((header) => {
       let val = row[header];
       if (val === null || val === undefined) val = "";
-      val = String(val).replace(/"/g, '""'); // Escape quotes
-      return `"${val}"`;
+      let strVal = String(val);
+      // Mitigate spreadsheet formula injection (CSV/DDE)
+      if (/^[=+\-@\t\r]/.test(strVal)) {
+        strVal = `'${strVal}`;
+      }
+      strVal = strVal.replace(/"/g, '""'); // Escape quotes
+      return `"${strVal}"`;
     });
     csvRows.push(values.join(","));
   }

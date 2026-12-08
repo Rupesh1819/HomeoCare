@@ -509,7 +509,7 @@ model LabOrder {
   clinic            Clinic         @relation(fields: [clinicId], references: [id], onDelete: Cascade)
   patient           Patient        @relation(fields: [patientId], references: [id], onDelete: Cascade)
   doctor            User           @relation("DoctorLabOrders", fields: [doctorId], references: [id])
-  labTest           LabTest        @relation(fields: [labTestId], references: [id], onDelete: Cascade)
+  labTest           LabTest        @relation(fields: [labTestId], references: [id], onDelete: Restrict)
   prescription      Prescription?  @relation(fields: [prescriptionId], references: [id], onDelete: SetNull)
   appointment       Appointment?   @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
 

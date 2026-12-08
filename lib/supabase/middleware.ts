@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { isMfaStepUpRequired } from "@/lib/mfa-policy";
 
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
@@ -9,13 +10,23 @@ export async function updateSession(request: NextRequest) {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
-  // Gracefully fallback to demo mode if Supabase keys are not configured or are placeholders
+  // Gracefully fallback to demo mode only outside production if Supabase keys are placeholders
   if (
     !supabaseUrl ||
     !supabaseAnonKey ||
     supabaseUrl.includes("your-project") ||
     supabaseAnonKey.includes("your-anon-key")
   ) {
+    if (process.env.NODE_ENV === "production") {
+      const isAuthRoute =
+        request.nextUrl.pathname.startsWith("/login") ||
+        request.nextUrl.pathname.startsWith("/auth");
+      if (!isAuthRoute) {
+        const url = request.nextUrl.clone();
+        url.pathname = "/login";
+        return NextResponse.redirect(url);
+      }
+    }
     return supabaseResponse;
   }
 
@@ -52,6 +63,29 @@ export async function updateSession(request: NextRequest) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     return NextResponse.redirect(url);
+  }
+
+  // Enforce MFA step-up (AAL2) across all routes when user has a verified TOTP factor
+  if (user && !isAuthRoute) {
+    try {
+      const { data: aalData, error: aalError } =
+        await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+      if (
+        aalError ||
+        !aalData ||
+        isMfaStepUpRequired(aalData.currentLevel, aalData.nextLevel)
+      ) {
+        const url = request.nextUrl.clone();
+        url.pathname = "/login";
+        url.searchParams.set("mfa", "required");
+        return NextResponse.redirect(url);
+      }
+    } catch {
+      const url = request.nextUrl.clone();
+      url.pathname = "/login";
+      url.searchParams.set("mfa", "required");
+      return NextResponse.redirect(url);
+    }
   }
 
   return supabaseResponse;

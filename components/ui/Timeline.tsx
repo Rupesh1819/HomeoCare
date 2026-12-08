@@ -1,38 +1,58 @@
-import { FileText, Pill, Stethoscope } from "lucide-react";
+import { CalendarDays, FileText, FlaskConical, Pill, ReceiptText, Stethoscope } from "lucide-react";
 
-export function Timeline() {
+export type TimelineEvent = {
+  id: string;
+  kind: "prescription" | "treatment" | "report" | "appointment" | "lab" | "invoice";
+  title: string;
+  description: string;
+  meta: string;
+};
+
+export function Timeline({ events = [] }: { events?: TimelineEvent[] }) {
+  if (events.length === 0) {
+    return (
+      <div style={{ padding: "1.5rem", textAlign: "center", color: "var(--muted)", fontSize: "0.875rem" }}>
+        No clinical activity recorded yet.
+      </div>
+    );
+  }
+
   return (
     <div className="timeline">
-      <div>
-        <span className="timeline-icon">
-          <Pill size={15} />
-        </span>
-        <div>
-          <strong>Prescription generated</strong>
-          <p>Natrum Muriaticum 200C · 4 pills daily</p>
-          <small>12 Jun 2026 · Dr. Madhukar Takpire</small>
-        </div>
-      </div>
-      <div>
-        <span className="timeline-icon timeline-icon-green">
-          <Stethoscope size={15} />
-        </span>
-        <div>
-          <strong>Treatment record added</strong>
-          <p>Improvement noted in migraine frequency.</p>
-          <small>12 Jun 2026 · Dr. Madhukar Takpire</small>
-        </div>
-      </div>
-      <div>
-        <span className="timeline-icon timeline-icon-amber">
-          <FileText size={15} />
-        </span>
-        <div>
-          <strong>Medical report uploaded</strong>
-          <p>CBC Blood Test - June 2026.pdf</p>
-          <small>11 Jun 2026 · Reception desk</small>
-        </div>
-      </div>
+      {events.map((event) => {
+        const iconClass =
+          event.kind === "treatment"
+            ? "timeline-icon timeline-icon-green"
+            : event.kind === "report" || event.kind === "lab"
+              ? "timeline-icon timeline-icon-amber"
+              : "timeline-icon";
+
+        const Icon =
+          event.kind === "prescription"
+            ? Pill
+            : event.kind === "treatment"
+              ? Stethoscope
+              : event.kind === "report"
+                ? FileText
+                : event.kind === "lab"
+                  ? FlaskConical
+                  : event.kind === "invoice"
+                    ? ReceiptText
+                    : CalendarDays;
+
+        return (
+          <div key={event.id}>
+            <span className={iconClass}>
+              <Icon size={15} />
+            </span>
+            <div>
+              <strong>{event.title}</strong>
+              <p>{event.description}</p>
+              <small>{event.meta}</small>
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }

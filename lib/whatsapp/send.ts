@@ -21,15 +21,14 @@ export async function sendWhatsAppMessage(payload: WhatsAppPayload) {
   const isDemo = !token || !phoneNumberId;
 
   if (isDemo) {
-    console.log("[WhatsApp Demo Node] Sending message:", {
-      to: payload.to,
+    console.warn("[WhatsApp] Missing credentials; outbound dispatch blocked:", {
       template: payload.template,
-      parameters: payload.parameters,
     });
     return {
-      success: true,
+      success: false,
       demo: true,
-      message: `[Demo Mode] WhatsApp message sent to ${payload.to} using template: ${payload.template}`,
+      error:
+        "WhatsApp Cloud API credentials are not configured; no outbound message was sent.",
     };
   }
 

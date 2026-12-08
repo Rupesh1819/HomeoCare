@@ -2,13 +2,19 @@
 
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
+import { requirePermission } from "@/lib/permissions";
+import { getPrimaryBranch, getPrimaryClinic } from "@/lib/clinic";
+import { logAudit } from "@/lib/audit";
+import { createNotification } from "./notifications";
 
 export async function getPrescriptions() {
+  await requirePermission("prescription:read");
   const prescriptions = await prisma.prescription.findMany({
     include: {
       patient: true,
-      doctor: true,
+      doctor: { include: { doctor: true } },
       items: true,
+      treatment: true,
       labOrders: {
         include: {
           labTest: true,
@@ -19,30 +25,122 @@ export async function getPrescriptions() {
     take: 50,
   });
 
-  return prescriptions;
+  const result = prescriptions.map((rx) => ({
+    id: rx.id,
+    prescriptionNo: rx.prescriptionNo,
+    date: rx.createdAt.toLocaleDateString("en-IN", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    }),
+    patientId: rx.patientId,
+    patientNumber: rx.patient.patientNumber,
+    patientName: `${rx.patient.firstName} ${rx.patient.lastName}`,
+    patientAge: rx.patient.dateOfBirth
+      ? Math.floor((Date.now() - rx.patient.dateOfBirth.getTime()) / (365.25 * 86400000))
+      : 0,
+    patientGender:
+      rx.patient.gender === "MALE"
+        ? "Male"
+        : rx.patient.gender === "FEMALE"
+          ? "Female"
+          : "Other",
+    doctorName: `Dr. ${rx.doctor.firstName} ${rx.doctor.lastName}`,
+    doctorQualification: rx.doctor.doctor?.qualification || "",
+    doctorRegNo: rx.doctor.doctor?.registrationNo || "",
+    diagnosis: rx.treatment?.diagnosis || rx.patient.disease || "Consultation",
+    instructions: rx.instructions || "",
+    followUpDate: rx.followUpDate
+      ? rx.followUpDate.toLocaleDateString("en-IN", {
+          day: "2-digit",
+          month: "short",
+          year: "numeric",
+        })
+      : "",
+    items: rx.items.map((item) => ({
+      medicine: item.medicine,
+      potency: item.potency,
+      dosage: item.dosage,
+    })),
+    labTests: rx.labOrders.map((lo) => ({
+      id: lo.id,
+      name: lo.labTest.name,
+      status: lo.status,
+    })),
+  }));
+
+  await logAudit("PRESCRIPTION_LIST_VIEWED", "Prescription", undefined, {
+    count: result.length,
+  });
+
+  return result;
 }
 
 export async function createPrescription(data: {
   patientId: string;
   diagnosis: string;
-  items: { medicine: string; potency: string; dosage: string; duration?: string; instructions?: string }[];
+  symptoms?: string;
+  items: {
+    medicine: string;
+    potency: string;
+    dosage: string;
+    duration?: string;
+    instructions?: string;
+  }[];
   labTests?: { labTestId: string; notes?: string }[];
   instructions?: string;
   followUpDate?: string;
+  generateInvoice?: boolean;
+  consultationFee?: number;
+  medicineCharges?: number;
+  discount?: number;
 }) {
-  const clinic = await prisma.clinic.findFirst();
+  const currentUser = await requirePermission("prescription:write");
+
+  const clinic = await getPrimaryClinic(prisma, currentUser.clinicId);
   if (!clinic) throw new Error("No clinic found.");
 
-  const doctorUser = await prisma.user.findFirst({ where: { role: "DOCTOR" }, include: { doctor: true } });
+  let doctorUser =
+    currentUser.role === "DOCTOR"
+      ? await prisma.user.findUnique({
+          where: { id: currentUser.id },
+          include: { doctor: true },
+        })
+      : null;
+
+  if (!doctorUser) {
+    doctorUser = await prisma.user.findFirst({
+      where: { role: "DOCTOR" },
+      include: { doctor: true },
+    });
+  }
   if (!doctorUser) throw new Error("No doctor found.");
 
   const patient = await prisma.patient.findUnique({
-    where: {
-      id: data.patientId,
-    },
+    where: { id: data.patientId },
   });
 
   if (!patient) throw new Error("Patient not found.");
+
+  const followUpDt = data.followUpDate ? new Date(data.followUpDate) : undefined;
+
+  // Create linked Treatment entry when medicines or diagnosis are recorded
+  const primaryItem = data.items[0];
+  const treatment = await prisma.treatment.create({
+    data: {
+      patientId: patient.id,
+      doctorUserId: doctorUser.id,
+      consultationDate: new Date(),
+      symptoms: data.symptoms?.trim() || patient.chiefComplaint || data.diagnosis || "Consultation",
+      diagnosis: data.diagnosis || "General Consultation",
+      medicine: primaryItem?.medicine || "Diagnostic Evaluation",
+      potency: primaryItem?.potency || "-",
+      dosage: primaryItem?.dosage || "-",
+      duration: primaryItem?.duration,
+      doctorNotes: data.instructions,
+      followUpDate: followUpDt,
+    },
+  });
 
   const count = await prisma.prescription.count();
   const prescriptionNo = `RX-${new Date().getFullYear()}-${String(count + 1).padStart(5, "0")}`;
@@ -51,9 +149,10 @@ export async function createPrescription(data: {
     data: {
       patientId: patient.id,
       doctorUserId: doctorUser.id,
+      treatmentId: treatment.id,
       prescriptionNo,
       instructions: data.instructions,
-      followUpDate: data.followUpDate ? new Date(data.followUpDate) : undefined,
+      followUpDate: followUpDt,
       items: {
         create: data.items.map((item) => ({
           medicine: item.medicine,
@@ -66,8 +165,30 @@ export async function createPrescription(data: {
     },
   });
 
-  // Create Lab Orders if lab tests were prescribed
+  if (followUpDt) {
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const todayEnd = new Date(todayStart);
+    todayEnd.setHours(23, 59, 59, 999);
+    const fuStatus =
+      followUpDt < todayStart
+        ? "OVERDUE"
+        : followUpDt <= todayEnd
+          ? "DUE"
+          : "UPCOMING";
+
+    await prisma.followUp.create({
+      data: {
+        patientId: patient.id,
+        dueAt: followUpDt,
+        status: fuStatus,
+        notes: `Follow-up (${prescriptionNo}): ${data.diagnosis}`,
+      },
+    });
+  }
+
   let totalLabCharges = 0;
+  const orderedTestNames: string[] = [];
   if (data.labTests && data.labTests.length > 0) {
     const labTestDetails = await prisma.labTest.findMany({
       where: {
@@ -79,6 +200,7 @@ export async function createPrescription(data: {
       const detail = labTestDetails.find((d) => d.id === testReq.labTestId);
       if (detail) {
         totalLabCharges += Number(detail.price);
+        orderedTestNames.push(detail.name);
         await prisma.labOrder.create({
           data: {
             clinicId: clinic.id,
@@ -94,33 +216,63 @@ export async function createPrescription(data: {
     }
   }
 
-  // Create Invoice or update billing
-  const branch = await prisma.branch.findFirst({ where: { clinicId: clinic.id } });
-  if (branch) {
-    const invCount = await prisma.invoice.count();
-    const invoiceNumber = `INV-${new Date().getFullYear()}-${String(invCount + 1).padStart(4, "0")}`;
-    const consultationFee = Number(doctorUser.doctor?.consultationFee || 500);
-    const medicineCharges = data.items.length * 100;
-
-    await prisma.invoice.create({
-      data: {
-        clinicId: clinic.id,
-        branchId: branch.id,
-        patientId: patient.id,
-        invoiceNumber,
-        consultationFee,
-        medicineCharges,
-        labCharges: totalLabCharges,
-        total: consultationFee + medicineCharges + totalLabCharges,
-        status: "PENDING",
-      },
-    });
+  if (orderedTestNames.length > 0) {
+    await createNotification(
+      "New Lab Order",
+      `${patient.firstName} ${patient.lastName}: ${orderedTestNames.join(", ")}`,
+      "LAB"
+    );
   }
+
+  const shouldGenerateInvoice = data.generateInvoice !== false;
+  const branch = await getPrimaryBranch(clinic.id);
+  if (shouldGenerateInvoice && branch) {
+    const consultationFee = Math.max(
+      0,
+      Number(data.consultationFee ?? doctorUser.doctor?.consultationFee ?? 500)
+    );
+    const medicineCharges = Math.max(
+      0,
+      Number(data.medicineCharges ?? data.items.length * 100)
+    );
+    const discount = Math.max(0, Number(data.discount ?? 0));
+    const total = Math.max(0, consultationFee + medicineCharges + totalLabCharges - discount);
+
+    if (total > 0) {
+      const invCount = await prisma.invoice.count();
+      const invoiceNumber = `INV-${new Date().getFullYear()}-${String(invCount + 1).padStart(4, "0")}`;
+
+      await prisma.invoice.create({
+        data: {
+          clinicId: clinic.id,
+          branchId: branch.id,
+          patientId: patient.id,
+          invoiceNumber,
+          consultationFee,
+          medicineCharges,
+          labCharges: totalLabCharges,
+          discount,
+          total,
+          status: "PENDING",
+        },
+      });
+    }
+  }
+
+  await logAudit("PRESCRIPTION_CREATED", "Prescription", prescription.id, {
+    prescriptionNo,
+    patientId: patient.id,
+    itemCount: data.items.length,
+    labTestCount: data.labTests?.length || 0,
+  });
 
   revalidatePath("/prescriptions");
   revalidatePath("/lab-dashboard");
   revalidatePath("/billing");
-  revalidatePath("/patients");
+  revalidatePath("/follow-ups");
+  revalidatePath("/treatments");
+  revalidatePath(`/patients/${patient.patientNumber}`);
+  revalidatePath("/");
 
-  return prescription;
+  return { id: prescription.id, prescriptionNo: prescription.prescriptionNo };
 }

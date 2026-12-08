@@ -1,16 +1,12 @@
-import { AlertCircle, CalendarDays, Check, Clock3, Send } from "lucide-react";
+import { AlertCircle, CalendarDays, Check, Clock3 } from "lucide-react";
 import { getFollowUps, getFollowUpCounts } from "@/app/actions/follow-ups";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { MetricCard } from "@/components/ui/MetricCard";
 import { FollowUpBoard } from "@/components/follow-ups/FollowUpBoard";
-import { getAdminProfile } from "@/app/actions/settings";
-import { redirect } from "next/navigation";
+import { requirePageRole } from "@/lib/auth";
 
 export default async function FollowUpsPage() {
-  const profile = await getAdminProfile();
-  if (profile.role === "LAB_TECHNICIAN" || profile.role === "PHARMACIST") {
-    redirect("/");
-  }
+  await requirePageRole(["SUPER_ADMIN", "CLINIC_ADMIN", "DOCTOR", "RECEPTIONIST"]);
 
   const [data, counts] = await Promise.all([getFollowUps(), getFollowUpCounts()]);
 

@@ -1,14 +1,50 @@
-import { getClinicSettings, getAdminProfile } from "@/app/actions/settings";
+import {
+  getClinicSettings,
+  getAdminProfile,
+  getBranches,
+  getIntegrationStatus,
+  getUserNotificationPreferences,
+} from "@/app/actions/settings";
+import { getBackups } from "@/app/actions/backup";
+import { getAuditLogs } from "@/app/actions/audit";
+import { getMfaStatus } from "@/app/actions/auth";
 import { SettingsClient } from "./SettingsClient";
-import { redirect } from "next/navigation";
+import { requirePageRole } from "@/lib/auth";
 
 export default async function SettingsPage() {
-  const profile = await getAdminProfile();
-  if (profile.role === "LAB_TECHNICIAN" || profile.role === "PHARMACIST") {
-    redirect("/");
-  }
+  const user = await requirePageRole([
+    "SUPER_ADMIN",
+    "CLINIC_ADMIN",
+    "DOCTOR",
+    "RECEPTIONIST",
+    "ACCOUNTANT",
+  ]);
 
-  const settings = await getClinicSettings();
+  const isAdmin = user.role === "SUPER_ADMIN" || user.role === "CLINIC_ADMIN";
 
-  return <SettingsClient initialSettings={settings} initialProfile={profile} />;
+  const [settings, profile, branches, integrations, backups, auditLogs, notifData, mfaStatus] =
+    await Promise.all([
+      getClinicSettings(),
+      getAdminProfile(),
+      getBranches(),
+      getIntegrationStatus(),
+      isAdmin ? getBackups() : Promise.resolve([]),
+      isAdmin ? getAuditLogs() : Promise.resolve([]),
+      getUserNotificationPreferences(),
+      getMfaStatus(),
+    ]);
+
+  return (
+    <SettingsClient
+      initialSettings={settings}
+      initialProfile={profile}
+      initialBranches={branches}
+      integrations={integrations}
+      initialBackups={backups}
+      recentAuditLogs={auditLogs.slice(0, 12)}
+      initialNotifPrefs={notifData.prefs}
+      complianceMigrationPending={notifData.migrationRequired}
+      initialMfaStatus={mfaStatus}
+    />
+  );
 }

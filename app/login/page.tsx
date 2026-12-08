@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Activity,
@@ -13,18 +13,63 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { login } from "@/app/actions/auth";
+import {
+  getPendingMfaChallenge,
+  login,
+  requestPasswordReset,
+  verifyLoginMfa,
+} from "@/app/actions/auth";
 
 export default function LoginPage() {
   const router = useRouter();
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [infoMsg, setInfoMsg] = useState("");
+  const [emailInput, setEmailInput] = useState("");
   const [isPending, setIsPending] = useState(false);
+  const [mfaChallengeFactorId, setMfaChallengeFactorId] = useState<string | null>(null);
+  const [mfaCode, setMfaCode] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("mfa") !== "required") return;
+
+    getPendingMfaChallenge()
+      .then((res) => {
+        if (!active || !res.required || !res.factorId) return;
+        setMfaChallengeFactorId(res.factorId);
+        setInfoMsg("Multi-factor authentication verification is required to continue.");
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setErrorMsg("");
+    setInfoMsg("");
     setIsPending(true);
+
+    if (mfaChallengeFactorId) {
+      try {
+        const res = await verifyLoginMfa(mfaChallengeFactorId, mfaCode);
+        if (res.error) {
+          setErrorMsg(res.error);
+          setIsPending(false);
+        } else {
+          router.refresh();
+          router.push("/");
+        }
+      } catch (err: any) {
+        setErrorMsg(err?.message || "MFA verification failed.");
+        setIsPending(false);
+      }
+      return;
+    }
 
     const formData = new FormData(e.currentTarget);
 
@@ -33,12 +78,35 @@ export default function LoginPage() {
       if (result?.error) {
         setErrorMsg(result.error);
         setIsPending(false);
+      } else if (result?.mfaRequired && result.factorId) {
+        setMfaChallengeFactorId(result.factorId);
+        setInfoMsg("Multi-factor authentication required. Enter your 6-digit authenticator code.");
+        setIsPending(false);
       } else {
         router.refresh(); // Force Next.js to re-fetch Server Components with new cookies
         router.push("/");
       }
     } catch (err: any) {
       setErrorMsg(err?.message || "An unexpected error occurred.");
+      setIsPending(false);
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    setErrorMsg("");
+    setInfoMsg("");
+    if (!emailInput.trim()) {
+      setErrorMsg("Enter your email address first to receive a password reset link.");
+      return;
+    }
+    setIsPending(true);
+    try {
+      const res = await requestPasswordReset(emailInput);
+      if (res.success) setInfoMsg(res.message);
+      else setErrorMsg(res.message);
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Could not send password reset email.");
+    } finally {
       setIsPending(false);
     }
   };
@@ -51,8 +119,8 @@ export default function LoginPage() {
             <img src="/logo.png" alt="Logo" style={{ width: 32, height: 32, objectFit: 'contain' }} />
           </span>
           <div>
-            <strong>Bhagwati Clinic</strong>
-            <small>Enterprise</small>
+            <strong>Clinic Management</strong>
+            <small>Enterprise Portal</small>
           </div>
         </div>
         <div className="login-hero">
@@ -72,10 +140,10 @@ export default function LoginPage() {
           </div>
         </div>
         <div className="login-quote">
-          <div className="doctor-avatar">MT</div>
+          <div className="doctor-avatar">CM</div>
           <div>
             <p>&ldquo;Every detail is exactly where the care team needs it.&rdquo;</p>
-            <span>Dr. Madhukar Takpire, Clinical Director</span>
+            <span>Clinical Care Operations</span>
           </div>
         </div>
       </section>
@@ -85,7 +153,7 @@ export default function LoginPage() {
           <span className="brand-mark" style={{ background: 'transparent', padding: 0, boxShadow: 'none' }}>
             <img src="/logo.png" alt="Logo" style={{ width: 28, height: 28, objectFit: 'contain' }} />
           </span>
-          <strong>Bhagwati Clinic</strong>
+          <strong>Clinic Management</strong>
         </div>
         <form className="login-card" onSubmit={handleSubmit}>
           <span className="kicker">SECURE CLINIC ACCESS</span>
@@ -100,6 +168,53 @@ export default function LoginPage() {
             </div>
           )}
 
+          {infoMsg && (
+            <div className="security-note" style={{ color: "#047857", backgroundColor: "#ecfdf5", borderColor: "#a7f3d0" }}>
+              <ShieldCheck size={16} /> {infoMsg}
+            </div>
+          )}
+
+          {mfaChallengeFactorId ? (
+            <>
+              <label className="field-label" htmlFor="mfaCode">
+                Authenticator 6-Digit Code
+              </label>
+              <div className="input-with-icon">
+                <LockKeyhole size={17} />
+                <input
+                  id="mfaCode"
+                  name="mfaCode"
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]{6}"
+                  maxLength={6}
+                  placeholder="Enter 6-digit TOTP code"
+                  value={mfaCode}
+                  onChange={(e) => setMfaCode(e.target.value)}
+                  required
+                  autoFocus
+                />
+              </div>
+              <div className="login-options">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMfaChallengeFactorId(null);
+                    setMfaCode("");
+                    setErrorMsg("");
+                    setInfoMsg("");
+                  }}
+                >
+                  Back to password login
+                </button>
+              </div>
+              <button className="button button-primary button-full" type="submit" disabled={isPending}>
+                {isPending ? "Verifying MFA..." : "Verify & Sign In"}
+                {!isPending && <ChevronRight size={17} />}
+              </button>
+            </>
+          ) : (
+            <>
           <label className="field-label" htmlFor="email">
             Email address
           </label>
@@ -110,6 +225,8 @@ export default function LoginPage() {
               name="email"
               type="email"
               placeholder="Enter email"
+              value={emailInput}
+              onChange={(e) => setEmailInput(e.target.value)}
               required
             />
           </div>
@@ -140,13 +257,17 @@ export default function LoginPage() {
             <label>
               <input type="checkbox" defaultChecked /> Remember me
             </label>
-            <button type="button">Forgot password?</button>
+            <button type="button" onClick={handleForgotPassword} disabled={isPending}>
+              Forgot password?
+            </button>
           </div>
 
           <button className="button button-primary button-full" type="submit" disabled={isPending}>
             {isPending ? "Securing session..." : "Login to Bhagwati Clinic"}
             {!isPending && <ChevronRight size={17} />}
           </button>
+            </>
+          )}
 
           <div className="login-support">
             <HelpCircle size={16} />

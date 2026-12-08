@@ -20,31 +20,25 @@ import Link from "next/link";
 import { Panel } from "@/components/ui/Panel";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 
-const diseaseData = [
-  { name: "Migraine", value: 22, color: "#0066ff" },
-  { name: "Allergy", value: 18, color: "#10b981" },
-  { name: "Arthritis", value: 15, color: "#8b5cf6" },
-  { name: "Gastric", value: 14, color: "#f59e0b" },
-  { name: "Respiratory", value: 12, color: "#ef4444" },
-  { name: "Other", value: 19, color: "#94a3b8" },
-];
-
 type DashboardClientProps = {
   appointments: { id: string; patient: string; time: string; reason: string; status: string; mode: string }[];
   recentPatients: { id: string; name: string; initials: string; condition: string; lastVisit: string; color: string }[];
   totalPatients: number;
+  patientGrowth: string;
+  chartData: { name: string; patients: number; revenue: number }[];
+  diseaseData: { name: string; value: number; color: string }[];
 };
 
-export function DashboardCharts({ appointments, recentPatients, totalPatients }: DashboardClientProps) {
-  // Generate fake revenue data based on the real total patient count
-  const revenueData = [
-    { name: "Jan", patients: Math.round(totalPatients * 0.82) },
-    { name: "Feb", patients: Math.round(totalPatients * 0.85) },
-    { name: "Mar", patients: Math.round(totalPatients * 0.89) },
-    { name: "Apr", patients: Math.round(totalPatients * 0.92) },
-    { name: "May", patients: Math.round(totalPatients * 0.96) },
-    { name: "Jun", patients: totalPatients },
-  ];
+export function DashboardCharts({
+  appointments,
+  recentPatients,
+  totalPatients,
+  patientGrowth,
+  chartData,
+  diseaseData,
+}: DashboardClientProps) {
+  const isNegativeGrowth = patientGrowth.startsWith("-");
+  const hasDiseaseData = diseaseData.length > 0;
 
   return (
     <div className="dashboard-grid">
@@ -61,11 +55,13 @@ export function DashboardCharts({ appointments, recentPatients, totalPatients }:
         </div>
         <div className="chart-legend">
           <strong>{totalPatients.toLocaleString("en-IN")} total</strong>
-          <span className="trend-up">↑ 14.2%</span>
+          <span className={isNegativeGrowth ? "note-danger" : "trend-up"}>
+            {isNegativeGrowth ? "↓" : "↑"} {patientGrowth}
+          </span>
         </div>
         <div className="chart-height">
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={revenueData}>
+            <AreaChart data={chartData}>
               <defs>
                 <linearGradient id="patientFill" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor="#0066ff" stopOpacity={0.28} />
@@ -93,8 +89,14 @@ export function DashboardCharts({ appointments, recentPatients, totalPatients }:
         <div className="donut-wrap">
           <ResponsiveContainer width="100%" height={190}>
             <PieChart>
-              <Pie data={diseaseData} dataKey="value" innerRadius={54} outerRadius={78} paddingAngle={3}>
-                {diseaseData.map((item) => (
+              <Pie
+                data={hasDiseaseData ? diseaseData : [{ name: "No cases", value: 100, color: "#e2e8f0" }]}
+                dataKey="value"
+                innerRadius={54}
+                outerRadius={78}
+                paddingAngle={3}
+              >
+                {(hasDiseaseData ? diseaseData : [{ name: "No cases", value: 100, color: "#e2e8f0" }]).map((item) => (
                   <Cell key={item.name} fill={item.color} />
                 ))}
               </Pie>
@@ -107,13 +109,17 @@ export function DashboardCharts({ appointments, recentPatients, totalPatients }:
           </div>
         </div>
         <div className="disease-legend">
-          {diseaseData.slice(0, 4).map((item) => (
-            <span key={item.name}>
-              <i style={{ background: item.color }} />
-              {item.name}
-              <strong>{item.value}%</strong>
-            </span>
-          ))}
+          {hasDiseaseData ? (
+            diseaseData.slice(0, 4).map((item) => (
+              <span key={item.name}>
+                <i style={{ background: item.color }} />
+                {item.name}
+                <strong>{item.value}%</strong>
+              </span>
+            ))
+          ) : (
+            <span style={{ color: "var(--muted)" }}>No recorded diagnoses yet</span>
+          )}
         </div>
       </Panel>
 

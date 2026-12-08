@@ -24,19 +24,21 @@ export function EditPatientDrawer({
     firstName: firstName || "",
     lastName: lastNameParts.join(" ") || "",
     gender: patient.gender === "Male" ? "Male" : patient.gender === "Female" ? "Female" : "Other",
-    dob: patient.age ? new Date(Date.now() - (patient.age * 365.25 * 86400000)).toISOString().split('T')[0] : "", // rough dob estimation if age is provided
+    dob: patient.dateOfBirth || (patient.age ? new Date(Date.now() - (patient.age * 365.25 * 86400000)).toISOString().split('T')[0] : ""),
     mobile: patient.mobile || "",
     email: patient.email || "",
     address: patient.address || "",
     city: patient.city || "",
     state: patient.state || "",
+    country: patient.country || "India",
     complaint: patient.chiefComplaint || "",
     symptoms: patient.symptoms || "",
     disease: patient.disease || patient.condition || "",
     allergies: patient.allergyHistory || "",
-    emergencyName: "",
-    emergencyRelation: "",
-    emergencyMobile: "",
+    previousTreatments: patient.previousTreatments || "",
+    emergencyName: patient.emergencyName || "",
+    emergencyRelation: patient.emergencyRelation || "",
+    emergencyMobile: patient.emergencyMobile || "",
   });
 
   const update = (key: keyof typeof data, value: string) =>
@@ -68,11 +70,17 @@ export function EditPatientDrawer({
         email: data.email || undefined,
         dateOfBirth: data.dob ? new Date(data.dob) : undefined,
         chiefComplaint: data.complaint || undefined,
+        symptoms: data.symptoms || undefined,
         disease: data.disease || undefined,
         address: data.address || undefined,
         city: data.city || undefined,
         state: data.state || undefined,
+        country: data.country || "India",
         allergyHistory: data.allergies || undefined,
+        previousTreatments: data.previousTreatments || undefined,
+        emergencyName: data.emergencyName || undefined,
+        emergencyRelation: data.emergencyRelation || undefined,
+        emergencyMobile: data.emergencyMobile || undefined,
       });
 
       notify(`${data.firstName} ${data.lastName} was updated successfully.`);
@@ -174,13 +182,12 @@ export function EditPatientDrawer({
       </div>
       <div className="form-grid">
         <label>
-          Postal code
-          <input placeholder="411001" />
-        </label>
-        <label>
           Country
-          <select>
-            <option>India</option>
+          <select
+            value={data.country}
+            onChange={(e) => update("country", e.target.value)}
+          >
+            <option value="India">India</option>
           </select>
         </label>
       </div>
@@ -221,7 +228,11 @@ export function EditPatientDrawer({
       </div>
       <label>
         Previous treatments
-        <textarea placeholder="Medication and prior care" />
+        <textarea
+          value={data.previousTreatments}
+          onChange={(e) => update("previousTreatments", e.target.value)}
+          placeholder="Medication and prior care"
+        />
       </label>
     </div>,
     <div className="drawer-form" key="emergency">
@@ -251,13 +262,12 @@ export function EditPatientDrawer({
       <div className="consent-card">
         <ShieldCheck size={21} />
         <div>
-          <strong>Patient consent</strong>
+          <strong>Privacy &amp; Consent Management</strong>
           <p>
-            Confirm consent for secure digital records and appointment
-            communication.
+            Manage granular DPDP consents, withdrawals, and patient rights from the
+            Privacy &amp; Consent tab on the patient profile or Privacy Center.
           </p>
         </div>
-        <input type="checkbox" defaultChecked />
       </div>
       <div className="registration-summary">
         <span className="panel-kicker">READY TO REGISTER</span>
@@ -265,7 +275,7 @@ export function EditPatientDrawer({
           {data.firstName || "New"} {data.lastName || "patient"}
         </h3>
         <p>
-          {data.mobile || "Mobile not added"} Â·{" "}
+          {data.mobile || "Mobile not added"} ·{" "}
           {data.disease || "Initial assessment pending"}
         </p>
       </div>

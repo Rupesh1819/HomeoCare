@@ -21,6 +21,7 @@ build/
 .env.development.local
 .env.test.local
 .env.production.local
+.env.staging
 # NOTE: .env.example is intentionally NOT ignored — it's safe and helps new devs
 
 # ========================
@@ -33,6 +34,7 @@ prisma/migrations/migration_lock.toml
 # ========================
 coverage/
 .nyc_output/
+docs/testing/security-audit.md
 
 # ========================
 # TypeScript Build Info

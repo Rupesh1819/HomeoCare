@@ -37,6 +37,28 @@ export function ReportsClient({
   const [files, setFiles] = useState<Report[]>(initialReports);
   const [selectedPatientId, setSelectedPatientId] = useState<string>("");
   const [isUploading, setIsUploading] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("All categories");
+  const [sortOrder, setSortOrder] = useState("Newest first");
+
+  const categories = Array.from(
+    new Set(["All categories", "Blood Test", "Imaging", ...files.map((f) => f.category)])
+  );
+
+  const visibleFiles = files
+    .filter((file) => {
+      const matchesSearch = `${file.name} ${file.patient} ${file.category}`
+        .toLowerCase()
+        .includes(searchQuery.toLowerCase());
+      const matchesCat =
+        categoryFilter === "All categories" || file.category === categoryFilter;
+      return matchesSearch && matchesCat;
+    })
+    .sort((a, b) => {
+      const timeA = new Date(a.date).getTime() || 0;
+      const timeB = new Date(b.date).getTime() || 0;
+      return sortOrder === "Oldest first" ? timeA - timeB : timeB - timeA;
+    });
 
   const triggerFileSelect = () => {
     if (!selectedPatientId) {
@@ -57,7 +79,6 @@ export function ReportsClient({
     formData.append("file", file);
     formData.append("patientId", selectedPatientId);
     formData.append("category", file.type.includes("pdf") ? "Blood Test" : "Imaging");
-    formData.append("uploadedBy", "Dr. Madhukar Takpire");
 
     try {
       const res = await uploadReport(formData);
@@ -87,7 +108,7 @@ export function ReportsClient({
         ref={fileInputRef}
         onChange={handleFileChange}
         style={{ display: "none" }}
-        accept=".pdf,.png,.jpg,.jpeg,.docx"
+        accept=".pdf,.png,.jpg,.jpeg,.webp"
         disabled={isUploading}
       />
       <PageHeader
@@ -154,27 +175,38 @@ export function ReportsClient({
         <div className="table-toolbar">
           <div className="search-field">
             <Search size={17} />
-            <input placeholder="Search reports or patient" />
+            <input
+              placeholder="Search reports or patient"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
           </div>
-          <select>
-            <option>All categories</option>
-            <option>Blood Test</option>
-            <option>X-Ray</option>
-            <option>MRI</option>
+          <select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+          >
+            {categories.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
           </select>
-          <select>
+          <select
+            value={sortOrder}
+            onChange={(e) => setSortOrder(e.target.value)}
+          >
             <option>Newest first</option>
             <option>Oldest first</option>
           </select>
         </div>
-        
-        {files.length === 0 ? (
+
+        {visibleFiles.length === 0 ? (
           <div style={{ padding: "40px", textAlign: "center", color: "#666" }}>
-            No reports uploaded yet.
+            {files.length === 0 ? "No reports uploaded yet." : "No reports match your filter."}
           </div>
         ) : (
           <div className="document-grid">
-            {files.map((file, index) => (
+            {visibleFiles.map((file, index) => (
               <article className="document-card" key={file.id || `${file.name}-${index}`}>
                 <div className="document-preview">
                   <FileText size={34} />

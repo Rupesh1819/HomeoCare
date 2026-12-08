@@ -1,14 +1,17 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { Download, FileCheck2, HeartPulse, MessageCircleMore, Plus, Printer, Trash, FlaskConical, Tag } from "lucide-react";
+import { useState, useEffect, useRef } from "react";
+import { Download, FileCheck2, History, MessageCircleMore, Plus, Printer, RefreshCw, Search, Trash } from "lucide-react";
 import { useAppStore } from "@/lib/store";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel } from "@/components/ui/Panel";
+import { PrescriptionPaper } from "@/components/prescriptions/PrescriptionPaper";
 import { createPrescription } from "@/app/actions/prescriptions";
-import { getLabTests } from "@/app/actions/lab";
+import { getLabTests, seedDefaultLabTests } from "@/app/actions/lab";
 import { useRouter } from "next/navigation";
-import { downloadPrescriptionPDF } from "@/lib/pdf";
+import { downloadElementAsPDF, downloadPrescriptionPDF } from "@/lib/pdf";
+import { recordExportAudit } from "@/app/actions/audit";
+import Link from "next/link";
 
 type Patient = {
   dbId: string;
@@ -16,6 +19,41 @@ type Patient = {
   name: string;
   age: number;
   gender: string;
+};
+
+type SavedPrescription = {
+  id: string;
+  prescriptionNo: string;
+  date: string;
+  patientId: string;
+  patientNumber: string;
+  patientName: string;
+  patientAge: number;
+  patientGender: string;
+  doctorName: string;
+  doctorQualification?: string;
+  doctorRegNo?: string;
+  diagnosis: string;
+  instructions: string;
+  followUpDate: string;
+  items: { medicine: string; potency: string; dosage: string }[];
+  labTests: { id: string; name: string; status: string }[];
+};
+
+type ClinicSettingsInfo = {
+  name: string;
+  branchName: string;
+  phone: string;
+  logoUrl?: string;
+  registrationNumber?: string;
+  branchAddress?: string;
+  operatingHours?: string;
+};
+
+type CurrentDoctorInfo = {
+  name: string;
+  qualification?: string;
+  registrationNo?: string;
 };
 
 type MedicineItem = {
@@ -40,10 +78,31 @@ type LabTestOption = {
   active: boolean;
 };
 
-export function PrescriptionEditor({ patients }: { patients: Patient[] }) {
+export function PrescriptionEditor({
+  patients,
+  prescriptions = [],
+  clinicSettings,
+  currentDoctor,
+  initialLabTests = [],
+  defaultConsultationFee = 500,
+}: {
+  patients: Patient[];
+  prescriptions?: SavedPrescription[];
+  clinicSettings?: ClinicSettingsInfo;
+  currentDoctor?: CurrentDoctorInfo;
+  initialLabTests?: LabTestOption[];
+  defaultConsultationFee?: number;
+}) {
   const { notify } = useAppStore();
   const router = useRouter();
+  const paperRef = useRef<HTMLElement | null>(null);
+  const historyPaperRef = useRef<HTMLElement | null>(null);
+  const [historyPdfTarget, setHistoryPdfTarget] = useState<SavedPrescription | null>(null);
+  const [downloadingHistoryId, setDownloadingHistoryId] = useState<string | null>(null);
+  const [activeView, setActiveView] = useState<"editor" | "history">("editor");
+  const [historySearch, setHistorySearch] = useState("");
   const [selectedPatientId, setSelectedPatientId] = useState("");
+  const [symptoms, setSymptoms] = useState("");
   const [diagnosis, setDiagnosis] = useState("Chronic Migraine");
   const [consultationDate, setConsultationDate] = useState(
     new Date().toISOString().split("T")[0]
@@ -52,6 +111,13 @@ export function PrescriptionEditor({ patients }: { patients: Patient[] }) {
     "Take on an empty stomach. Avoid coffee, mint, and strong fragrances during the course."
   );
   const [followUpDate, setFollowUpDate] = useState("");
+
+  // Billing Summary state
+  const [generateInvoice, setGenerateInvoice] = useState(true);
+  const [consultationFee, setConsultationFee] = useState(defaultConsultationFee);
+  const [medicineCharges, setMedicineCharges] = useState(100);
+  const [medicineChargesEdited, setMedicineChargesEdited] = useState(false);
+  const [discount, setDiscount] = useState(0);
 
   // Medicines state
   const [items, setItems] = useState<MedicineItem[]>([
@@ -63,18 +129,117 @@ export function PrescriptionEditor({ patients }: { patients: Patient[] }) {
   const [newDosage, setNewDosage] = useState("4 pills, once daily");
 
   // Lab Tests state
-  const [availableLabTests, setAvailableLabTests] = useState<LabTestOption[]>([]);
+  const [availableLabTests, setAvailableLabTests] = useState<LabTestOption[]>(initialLabTests);
   const [selectedLabTests, setSelectedLabTests] = useState<PrescribedLabTest[]>([]);
   const [chosenLabTestId, setChosenLabTestId] = useState("");
   const [labTestNotes, setLabTestNotes] = useState("");
 
   const [saving, setSaving] = useState(false);
 
+  const refreshLabTests = async () => {
+    try {
+      const tests = await getLabTests();
+      setAvailableLabTests(tests.filter((t: any) => t.active));
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
   useEffect(() => {
-    getLabTests()
-      .then((tests: any[]) => setAvailableLabTests(tests.filter((t: any) => t.active)))
-      .catch(console.error);
-  }, []);
+    if (initialLabTests.length === 0) {
+      refreshLabTests();
+    }
+  }, [initialLabTests.length]);
+
+  useEffect(() => {
+    if (!historyPdfTarget) return;
+    let cancelled = false;
+
+    const frameId = requestAnimationFrame(async () => {
+      const target = historyPdfTarget;
+      const filename = `${target.prescriptionNo}_${target.patientName.replace(/\s+/g, "_")}.pdf`;
+      try {
+        if (historyPaperRef.current) {
+          await downloadElementAsPDF(historyPaperRef.current, filename);
+        } else {
+          await downloadPrescriptionPDF({
+            clinicName: clinicSettings?.name || "",
+            branchName: clinicSettings?.branchName || "",
+            clinicAddress: clinicSettings?.branchAddress || "",
+            timings: clinicSettings?.operatingHours || "",
+            logoUrl: clinicSettings?.logoUrl || "/logo.png",
+            doctorName: target.doctorName,
+            doctorDegrees: target.doctorQualification
+              ? [target.doctorQualification]
+              : [],
+            doctorReg: target.doctorRegNo || "",
+            clinicPhone: clinicSettings?.phone || "",
+            patientName: target.patientName,
+            patientAge: target.patientAge,
+            patientGender: target.patientGender,
+            patientId: target.patientNumber,
+            date: target.date,
+            diagnosis: target.diagnosis,
+            items: target.items,
+            labTests: target.labTests.map((t) => ({ name: t.name })),
+            instructions: target.instructions,
+            followUpDate: target.followUpDate,
+          });
+        }
+        void recordExportAudit({
+          format: "PDF",
+          module: "Prescription",
+          entityId: target.id,
+        }).catch(() => {});
+        if (!cancelled) {
+          notify(`Downloaded ${target.prescriptionNo}.pdf`);
+        }
+      } catch (err) {
+        console.error("History PDF capture failed, using fallback:", err);
+        await downloadPrescriptionPDF({
+          clinicName: clinicSettings?.name || "",
+          branchName: clinicSettings?.branchName || "",
+          clinicAddress: clinicSettings?.branchAddress || "",
+          timings: clinicSettings?.operatingHours || "",
+          logoUrl: clinicSettings?.logoUrl || "/logo.png",
+          doctorName: target.doctorName,
+          doctorDegrees: target.doctorQualification
+            ? [target.doctorQualification]
+            : [],
+          doctorReg: target.doctorRegNo || "",
+          clinicPhone: clinicSettings?.phone || "",
+          patientName: target.patientName,
+          patientAge: target.patientAge,
+          patientGender: target.patientGender,
+          patientId: target.patientNumber,
+          date: target.date,
+          diagnosis: target.diagnosis,
+          items: target.items,
+          labTests: target.labTests.map((t) => ({ name: t.name })),
+          instructions: target.instructions,
+          followUpDate: target.followUpDate,
+        });
+        void recordExportAudit({
+          format: "PDF",
+          module: "Prescription",
+          entityId: target.id,
+        }).catch(() => {});
+        if (!cancelled) {
+          notify(`Downloaded ${target.prescriptionNo}.pdf`);
+        }
+      } finally {
+        if (!cancelled) {
+          setHistoryPdfTarget(null);
+          setDownloadingHistoryId(null);
+        }
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frameId);
+    };
+  }, [historyPdfTarget, clinicSettings, notify]);
 
   const selectedPatient = patients.find((p) => p.dbId === selectedPatientId);
 
@@ -83,12 +248,20 @@ export function PrescriptionEditor({ patients }: { patients: Patient[] }) {
       notify("Please enter a medicine name.");
       return;
     }
-    setItems([...items, { medicine: newMedicine, potency: newPotency, dosage: newDosage }]);
+    const nextItems = [...items, { medicine: newMedicine, potency: newPotency, dosage: newDosage }];
+    setItems(nextItems);
+    if (!medicineChargesEdited) {
+      setMedicineCharges(nextItems.length * 100);
+    }
     setNewMedicine("");
   };
 
   const removeMedicineItem = (index: number) => {
-    setItems(items.filter((_, i) => i !== index));
+    const nextItems = items.filter((_, i) => i !== index);
+    setItems(nextItems);
+    if (!medicineChargesEdited) {
+      setMedicineCharges(nextItems.length * 100);
+    }
   };
 
   const addLabTestItem = () => {
@@ -123,13 +296,39 @@ export function PrescriptionEditor({ patients }: { patients: Patient[] }) {
   };
 
   const totalLabFee = selectedLabTests.reduce((sum, t) => sum + t.price, 0);
+  const estimatedBillTotal = Math.max(
+    0,
+    Number(consultationFee || 0) + Number(medicineCharges || 0) + totalLabFee - Number(discount || 0)
+  );
 
   const handleSave = async () => {
     if (!selectedPatientId) {
       notify("Please select a patient.");
       return;
     }
-    if (items.length === 0 && selectedLabTests.length === 0) {
+
+    // Include currently selected dropdown test if user forgot to click "+ Add Lab Test"
+    let testsToSave = [...selectedLabTests];
+    if (
+      chosenLabTestId &&
+      !testsToSave.some((t) => t.labTestId === chosenLabTestId)
+    ) {
+      const found = availableLabTests.find((t) => t.id === chosenLabTestId);
+      if (found) {
+        testsToSave.push({
+          labTestId: found.id,
+          testName: found.name,
+          category: found.category,
+          price: found.price,
+          notes: labTestNotes,
+        });
+        setSelectedLabTests(testsToSave);
+        setChosenLabTestId("");
+        setLabTestNotes("");
+      }
+    }
+
+    if (items.length === 0 && testsToSave.length === 0) {
       notify("Please add at least one medicine or lab test.");
       return;
     }
@@ -139,15 +338,24 @@ export function PrescriptionEditor({ patients }: { patients: Patient[] }) {
       await createPrescription({
         patientId: selectedPatientId,
         diagnosis,
+        symptoms: symptoms.trim() || undefined,
         items,
-        labTests: selectedLabTests.map((t) => ({
+        labTests: testsToSave.map((t) => ({
           labTestId: t.labTestId,
           notes: t.notes,
         })),
         instructions,
         followUpDate: followUpDate || undefined,
+        generateInvoice,
+        consultationFee,
+        medicineCharges,
+        discount,
       });
-      notify("Prescription & Lab Orders saved successfully!");
+      notify(
+        generateInvoice
+          ? "Prescription, Lab Orders & Invoice saved successfully!"
+          : "Prescription & Lab Orders saved successfully!"
+      );
       router.refresh();
     } catch (err: any) {
       notify(`Failed to save: ${err.message || err}`);
@@ -157,8 +365,19 @@ export function PrescriptionEditor({ patients }: { patients: Patient[] }) {
   };
 
   const handlePrint = () => {
+    void recordExportAudit({
+      format: "PRINT",
+      module: "Prescription",
+      entityId: selectedPatientId || undefined,
+    }).catch(() => {});
     window.print();
   };
+
+  const filteredHistory = prescriptions.filter((rx) =>
+    `${rx.prescriptionNo} ${rx.patientName} ${rx.patientNumber} ${rx.diagnosis}`
+      .toLowerCase()
+      .includes(historySearch.toLowerCase())
+  );
 
   return (
     <div className="page-stack">
@@ -166,11 +385,105 @@ export function PrescriptionEditor({ patients }: { patients: Patient[] }) {
         title="Prescription generator"
         description="Create a professional, secure prescription ready for print or patient delivery."
         action={
-          <button className="button button-primary" onClick={handleSave} disabled={saving}>
-            <FileCheck2 size={17} /> {saving ? "Saving..." : "Save prescription"}
-          </button>
+          <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+            <button
+              className={`button ${activeView === "history" ? "button-primary" : "button-secondary"}`}
+              onClick={() => setActiveView(activeView === "editor" ? "history" : "editor")}
+            >
+              <History size={16} />{" "}
+              {activeView === "editor"
+                ? `History (${prescriptions.length})`
+                : "New Prescription"}
+            </button>
+            {activeView === "editor" && (
+              <button className="button button-primary" onClick={handleSave} disabled={saving}>
+                <FileCheck2 size={17} /> {saving ? "Saving..." : "Save prescription"}
+              </button>
+            )}
+          </div>
         }
       />
+
+      {activeView === "history" ? (
+        <Panel>
+          <div className="panel-heading" style={{ flexWrap: "wrap", gap: "1rem" }}>
+            <div>
+              <span className="panel-kicker">ISSUED PRESCRIPTIONS</span>
+              <h3>Prescription History ({filteredHistory.length})</h3>
+            </div>
+            <div className="search-field" style={{ minWidth: 260 }}>
+              <Search size={16} />
+              <input
+                placeholder="Search Rx no, patient, diagnosis..."
+                value={historySearch}
+                onChange={(e) => setHistorySearch(e.target.value)}
+              />
+            </div>
+          </div>
+
+          {filteredHistory.length === 0 ? (
+            <div style={{ padding: "2.5rem", textAlign: "center", color: "var(--muted)" }}>
+              No saved prescriptions match your search.
+            </div>
+          ) : (
+            <div className="data-table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Rx No</th>
+                    <th>Date</th>
+                    <th>Patient</th>
+                    <th>Diagnosis</th>
+                    <th>Remedies &amp; Lab Tests</th>
+                    <th style={{ textAlign: "right" }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredHistory.map((rx) => (
+                    <tr key={rx.id}>
+                      <td><strong>{rx.prescriptionNo}</strong></td>
+                      <td>{rx.date}</td>
+                      <td>
+                        <Link href={`/patients/${rx.patientNumber}`}>
+                          <strong>{rx.patientName}</strong>
+                        </Link>
+                        <br />
+                        <small style={{ color: "var(--muted)" }}>{rx.patientNumber}</small>
+                      </td>
+                      <td>{rx.diagnosis}</td>
+                      <td>
+                        {rx.items.map((item, i) => (
+                          <div key={i} style={{ fontSize: "0.85rem" }}>
+                            {item.medicine} ({item.potency}) — {item.dosage}
+                          </div>
+                        ))}
+                        {rx.labTests.length > 0 && (
+                          <div style={{ fontSize: "0.78rem", color: "#0284c7", marginTop: 4 }}>
+                            Labs: {rx.labTests.map((t) => t.name).join(", ")}
+                          </div>
+                        )}
+                      </td>
+                      <td style={{ textAlign: "right" }}>
+                        <button
+                          className="button button-secondary button-sm"
+                          disabled={downloadingHistoryId === rx.id}
+                          onClick={() => {
+                            setDownloadingHistoryId(rx.id);
+                            setHistoryPdfTarget(rx);
+                          }}
+                        >
+                          <Download size={14} />{" "}
+                          {downloadingHistoryId === rx.id ? "Generating..." : "PDF"}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Panel>
+      ) : (
       <div className="prescription-layout">
         <Panel className="prescription-editor">
           <div className="form-section-title">
@@ -209,6 +522,14 @@ export function PrescriptionEditor({ patients }: { patients: Patient[] }) {
               <input value={diagnosis} onChange={(e) => setDiagnosis(e.target.value)} />
             </label>
           </div>
+          <label>
+            Presenting symptoms (optional)
+            <input
+              placeholder="e.g. Throbbing headache worse in sun, sensitivity to light"
+              value={symptoms}
+              onChange={(e) => setSymptoms(e.target.value)}
+            />
+          </label>
 
           <div className="form-section-title">
             <span>02</span>
@@ -367,14 +688,36 @@ export function PrescriptionEditor({ patients }: { patients: Patient[] }) {
                 />
               </label>
 
-              <button
-                type="button"
-                className="button button-secondary"
-                onClick={addLabTestItem}
-                style={{ alignSelf: "flex-end", marginTop: "4px" }}
-              >
-                <Plus size={16} /> Add Lab Test
-              </button>
+              <div style={{ display: "flex", gap: "8px", justifyContent: "flex-end", marginTop: "4px", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="button button-secondary button-sm"
+                  onClick={refreshLabTests}
+                  title="Reload lab tests from Lab Master"
+                >
+                  <RefreshCw size={14} /> Refresh list
+                </button>
+                {availableLabTests.length === 0 && (
+                  <button
+                    type="button"
+                    className="button button-secondary button-sm"
+                    onClick={async () => {
+                      await seedDefaultLabTests();
+                      await refreshLabTests();
+                      notify("Default lab tests loaded!");
+                    }}
+                  >
+                    Load Default Tests
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="button button-secondary"
+                  onClick={addLabTestItem}
+                >
+                  <Plus size={16} /> Add Lab Test
+                </button>
+              </div>
             </div>
           </div>
 
@@ -400,6 +743,89 @@ export function PrescriptionEditor({ patients }: { patients: Patient[] }) {
               onChange={(e) => setFollowUpDate(e.target.value)}
             />
           </label>
+
+          <div
+            style={{
+              marginTop: "1rem",
+              padding: "12px 14px",
+              borderRadius: "10px",
+              background: "var(--surface-alt)",
+              border: "1px solid var(--line)",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
+              <div>
+                <strong style={{ fontSize: "0.95rem" }}>Auto-Generate Invoice</strong>
+                <div style={{ fontSize: "0.8rem", color: "var(--muted)" }}>
+                  Sent straight to Billing &amp; Front Desk queue
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={generateInvoice}
+                onChange={(e) => setGenerateInvoice(e.target.checked)}
+                style={{ width: "18px", height: "18px", cursor: "pointer" }}
+              />
+            </div>
+
+            {generateInvoice && (
+              <>
+                <div className="form-grid">
+                  <label>
+                    Consultation Fee (₹)
+                    <input
+                      type="number"
+                      min="0"
+                      value={consultationFee}
+                      onChange={(e) => setConsultationFee(Number(e.target.value) || 0)}
+                    />
+                  </label>
+                  <label>
+                    Medicine Charges (₹)
+                    <input
+                      type="number"
+                      min="0"
+                      value={medicineCharges}
+                      onChange={(e) => {
+                        setMedicineCharges(Number(e.target.value) || 0);
+                        setMedicineChargesEdited(true);
+                      }}
+                    />
+                  </label>
+                  <label>
+                    Lab Charges (₹)
+                    <input
+                      type="number"
+                      value={totalLabFee}
+                      readOnly
+                      style={{ background: "var(--surface)", color: "var(--muted)" }}
+                    />
+                  </label>
+                  <label>
+                    Discount (₹)
+                    <input
+                      type="number"
+                      min="0"
+                      value={discount}
+                      onChange={(e) => setDiscount(Number(e.target.value) || 0)}
+                    />
+                  </label>
+                </div>
+                <div
+                  style={{
+                    marginTop: "8px",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    fontWeight: 700,
+                    fontSize: "0.95rem",
+                  }}
+                >
+                  <span>Net Bill Total:</span>
+                  <span>₹{estimatedBillTotal}</span>
+                </div>
+              </>
+            )}
+          </div>
         </Panel>
 
         <div className="prescription-preview-wrap">
@@ -410,19 +836,38 @@ export function PrescriptionEditor({ patients }: { patients: Patient[] }) {
             </button>
             <button
               className="button button-secondary"
-              onClick={() => {
-                if (!selectedPatient) { notify("Select a patient first."); return; }
-                downloadPrescriptionPDF({
-                  clinicName: "Bhagavati Clinic",
-                  branchName: "Navgaon Clinic",
-                  doctorName: "Dr. Madhukar Takpire",
-                  doctorDegrees: [
-                    "M.D. (Home), C.C.M.P.",
-                    "शा. वै. महा. ओ. वाद. (घाटी)",
-                    "जनरल फिजिशियन अँड सर्जन"
-                  ],
-                  doctorReg: "25705",
-                  clinicPhone: "+91 9404981492",
+              onClick={async () => {
+                if (!selectedPatient) {
+                  notify("Select a patient first.");
+                  return;
+                }
+                const filename = `Prescription_${selectedPatient.name.replace(/\s+/g, "_")}.pdf`;
+                if (paperRef.current) {
+                  try {
+                    await downloadElementAsPDF(paperRef.current, filename);
+                    void recordExportAudit({
+                      format: "PDF",
+                      module: "Prescription",
+                      entityId: selectedPatient.dbId,
+                    }).catch(() => {});
+                    notify("Prescription PDF downloaded!");
+                    return;
+                  } catch (err) {
+                    console.error("Exact DOM PDF capture failed, using fallback:", err);
+                  }
+                }
+                await downloadPrescriptionPDF({
+                  clinicName: clinicSettings?.name || "",
+                  branchName: clinicSettings?.branchName || "",
+                  clinicAddress: clinicSettings?.branchAddress || "",
+                  timings: clinicSettings?.operatingHours || "",
+                  logoUrl: clinicSettings?.logoUrl || "/logo.png",
+                  doctorName: currentDoctor?.name || "",
+                  doctorDegrees: currentDoctor?.qualification
+                    ? [currentDoctor.qualification]
+                    : [],
+                  doctorReg: currentDoctor?.registrationNo || "",
+                  clinicPhone: clinicSettings?.phone || "",
                   patientName: selectedPatient.name,
                   patientAge: selectedPatient.age,
                   patientGender: selectedPatient.gender,
@@ -430,9 +875,19 @@ export function PrescriptionEditor({ patients }: { patients: Patient[] }) {
                   date: new Date(consultationDate).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }),
                   diagnosis,
                   items,
+                  labTests: selectedLabTests.map((t) => ({
+                    name: t.testName,
+                    category: t.category,
+                    notes: t.notes,
+                  })),
                   instructions,
                   followUpDate: followUpDate ? new Date(followUpDate).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }) : "",
                 });
+                void recordExportAudit({
+                  format: "PDF",
+                  module: "Prescription",
+                  entityId: selectedPatient.dbId,
+                }).catch(() => {});
                 notify("Prescription PDF downloaded!");
               }}
             >
@@ -440,95 +895,94 @@ export function PrescriptionEditor({ patients }: { patients: Patient[] }) {
             </button>
             <button
               className="button button-whatsapp"
-              onClick={() => notify("Prescription queued for WhatsApp delivery.")}
+              onClick={() =>
+                notify(
+                  "Direct WhatsApp prescription dispatch requires consent verification. Open the WhatsApp module to send an approved template."
+                )
+              }
             >
               <MessageCircleMore size={16} /> WhatsApp
             </button>
           </div>
-          <article className="prescription-paper">
-            <header>
-              <div className="brand-lockup">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <img src="/logo.png" alt="Logo" style={{ width: 44, height: 44, objectFit: 'contain' }} />
-                  <div>
-                    <h2 style={{ fontSize: '1.4rem', fontWeight: 800, margin: 0, color: '#1e293b' }}>भगवती क्लिनिक</h2>
-                    <p style={{ margin: 0, fontSize: '0.8rem', color: '#64748b', fontWeight: 600 }}>होमियोपॅथीक व अ‍ॅलोपॅथीक ॲडव्हान्स केअर सेंटर</p>
-                  </div>
-                </div>
-              </div>
-              <div className="doctor-meta" style={{ textAlign: 'right' }}>
-                <strong style={{ fontSize: '1.05rem', color: '#0f172a', display: 'block' }}>डॉ. मधुकर तकपिरे</strong>
-                <small style={{ display: 'block', color: '#475569', fontSize: '0.78rem' }}>M.D. (Home), C.C.M.P.</small>
-                <small style={{ display: 'block', color: '#475569', fontSize: '0.78rem' }}>शा. वै. महा. ओ. वाद. (घाटी)</small>
-                <small style={{ display: 'block', color: '#0284c7', fontWeight: 600, fontSize: '0.78rem' }}>रेजि. नं. २५७०५</small>
-              </div>
-            </header>
-
-            <div className="patient-strip" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px', padding: '8px 12px', background: '#f8fafc', borderRadius: '6px', fontSize: '0.82rem', margin: '12px 0' }}>
-              <div><strong>रुग्णाचे नाव:</strong> {selectedPatient ? selectedPatient.name : "—"}</div>
-              <div><strong>वय / लिंग:</strong> {selectedPatient ? `${selectedPatient.age} Y / ${selectedPatient.gender}` : "—"}</div>
-              <div><strong>दिनांक:</strong> {new Date(consultationDate).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}</div>
-              <div><strong>रुग्ण आयडी:</strong> {selectedPatient ? selectedPatient.id : "—"}</div>
-              <div><strong>निदान (Diagnosis):</strong> {diagnosis || "—"}</div>
-            </div>
-
-            <section className="rx-body" style={{ minHeight: 200 }}>
-              <div className="rx-symbol" style={{ fontSize: '1.5rem', fontWeight: 800, color: '#0284c7', marginBottom: 8 }}>Rx</div>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-                <thead>
-                  <tr style={{ borderBottom: '1px solid #e2e8f0', textAlign: 'left', color: '#64748b' }}>
-                    <th style={{ padding: '6px 0' }}>औषध (Medicine)</th>
-                    <th style={{ padding: '6px 0' }}>पोटन्सी</th>
-                    <th style={{ padding: '6px 0' }}>मात्रा (Dosage)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((item, idx) => (
-                    <tr key={idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                      <td style={{ padding: '8px 0', fontWeight: 600 }}>{item.medicine}</td>
-                      <td style={{ padding: '8px 0' }}>{item.potency}</td>
-                      <td style={{ padding: '8px 0' }}>{item.dosage}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-
-              {selectedLabTests.length > 0 && (
-                <div style={{ marginTop: 20, paddingTop: 12, borderTop: "1px dashed #cbd5e1" }}>
-                  <div style={{ fontSize: "0.85rem", fontWeight: 700, color: "#0284c7", marginBottom: 6, display: "flex", alignItems: "center", gap: 6 }}>
-                    <FlaskConical size={14} /> Prescribed Diagnostic Tests (लॅब चाचण्या)
-                  </div>
-                  <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.82rem", color: "#334155" }}>
-                    {selectedLabTests.map((t, i) => (
-                      <li key={i} style={{ marginBottom: 4 }}>
-                        <strong>{t.testName}</strong> ({t.category})
-                        {t.notes && <span style={{ color: "#d97706" }}> — {t.notes}</span>}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {instructions && (
-                <div style={{ marginTop: 20, fontSize: "0.8rem", color: "#475569", background: "#f8fafc", padding: 10, borderRadius: 6 }}>
-                  <strong>सूचना (Instructions):</strong> {instructions}
-                </div>
-              )}
-            </section>
-
-            <footer style={{ marginTop: 30, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', borderTop: '1px solid #e2e8f0', paddingTop: 12 }}>
-              <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
-                तपासणी वेळ: सकाळी ९ ते १, संध्याकाळी ५ ते ९<br />
-                पत्ता: पांगरी रोड, नवगाव, ता. पैठण
-              </div>
-              <div style={{ textAlign: 'center' }}>
-                <div style={{ height: 40 }} />
-                <div style={{ borderTop: '1px solid #64748b', width: 140, paddingTop: 4, fontSize: '0.78rem', fontWeight: 600 }}>डॉक्टरांची स्वाक्षरी</div>
-              </div>
-            </footer>
-          </article>
+          <PrescriptionPaper
+            ref={paperRef}
+            clinicName={clinicSettings?.name}
+            branchName={clinicSettings?.branchName}
+            clinicPhone={clinicSettings?.phone}
+            clinicAddress={clinicSettings?.branchAddress}
+            operatingHours={clinicSettings?.operatingHours}
+            clinicRegNo={clinicSettings?.registrationNumber}
+            doctorName={currentDoctor?.name}
+            doctorQualification={currentDoctor?.qualification}
+            doctorRegNo={currentDoctor?.registrationNo}
+            logoUrl={clinicSettings?.logoUrl || "/logo.png"}
+            patientName={selectedPatient?.name}
+            patientAge={selectedPatient?.age}
+            patientGender={selectedPatient?.gender}
+            patientId={selectedPatient?.id}
+            dateLabel={new Date(consultationDate).toLocaleDateString("en-IN", {
+              day: "2-digit",
+              month: "short",
+              year: "numeric",
+            })}
+            diagnosis={diagnosis}
+            items={items}
+            labTests={selectedLabTests.map((t) => ({
+              name: t.testName,
+              category: t.category,
+              notes: t.notes,
+            }))}
+            instructions={instructions}
+            followUpDate={
+              followUpDate
+                ? new Date(followUpDate).toLocaleDateString("en-IN", {
+                    day: "2-digit",
+                    month: "short",
+                    year: "numeric",
+                  })
+                : undefined
+            }
+          />
         </div>
       </div>
+      )}
+      {historyPdfTarget && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: "fixed",
+            left: "-10000px",
+            top: 0,
+            width: "794px",
+            pointerEvents: "none",
+            zIndex: -1,
+          }}
+        >
+          <PrescriptionPaper
+            ref={historyPaperRef}
+            clinicName={clinicSettings?.name}
+            branchName={clinicSettings?.branchName}
+            clinicPhone={clinicSettings?.phone}
+            clinicAddress={clinicSettings?.branchAddress}
+            operatingHours={clinicSettings?.operatingHours}
+            clinicRegNo={clinicSettings?.registrationNumber}
+            doctorName={historyPdfTarget.doctorName}
+            doctorQualification={historyPdfTarget.doctorQualification}
+            doctorRegNo={historyPdfTarget.doctorRegNo}
+            logoUrl={clinicSettings?.logoUrl || "/logo.png"}
+            patientName={historyPdfTarget.patientName}
+            patientAge={historyPdfTarget.patientAge}
+            patientGender={historyPdfTarget.patientGender}
+            patientId={historyPdfTarget.patientNumber}
+            dateLabel={historyPdfTarget.date}
+            diagnosis={historyPdfTarget.diagnosis}
+            items={historyPdfTarget.items}
+            labTests={historyPdfTarget.labTests.map((t) => ({ name: t.name }))}
+            instructions={historyPdfTarget.instructions}
+            followUpDate={historyPdfTarget.followUpDate || undefined}
+          />
+        </div>
+      )}
     </div>
   );
 }

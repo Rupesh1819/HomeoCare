@@ -4,7 +4,7 @@ import { getPatients } from "@/app/actions/patients";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { MetricCard } from "@/components/ui/MetricCard";
 import { InvoiceTable } from "@/components/billing/InvoiceTable";
-import { getAdminProfile } from "@/app/actions/settings";
+import { getAdminProfile, getClinicSettings } from "@/app/actions/settings";
 import { redirect } from "next/navigation";
 
 export default async function BillingPage() {
@@ -13,10 +13,11 @@ export default async function BillingPage() {
     redirect("/");
   }
 
-  const [invoices, stats, patients] = await Promise.all([
+  const [invoices, stats, patients, clinicSettings] = await Promise.all([
     getInvoices(),
     getBillingStats(),
     getPatients(),
+    getClinicSettings(),
   ]);
 
   return (
@@ -31,7 +32,16 @@ export default async function BillingPage() {
         <MetricCard icon={Clock3} label="Pending payments" value={stats.pendingTotal} note={`${stats.pendingCount} invoices`} tone="amber" />
         <MetricCard icon={AlertCircle} label="Overdue" value={stats.overdueTotal} note={`${stats.overdueCount} accounts`} tone="red" />
       </div>
-      <InvoiceTable invoices={invoices} patients={patients} />
+      <InvoiceTable
+        invoices={invoices}
+        patients={patients}
+        clinicSettings={{
+          name: clinicSettings.name,
+          branchName: clinicSettings.branchName,
+          gstin: clinicSettings.gstin,
+          logoUrl: clinicSettings.logoUrl,
+        }}
+      />
     </div>
   );
 }

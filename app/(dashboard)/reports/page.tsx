@@ -1,14 +1,16 @@
 import { getReports } from "@/app/actions/upload";
 import { getPatients } from "@/app/actions/patients";
 import { ReportsClient } from "./ReportsClient";
-import { getAdminProfile } from "@/app/actions/settings";
-import { redirect } from "next/navigation";
+import { requirePageRole } from "@/lib/auth";
 
 export default async function ReportsPage() {
-  const profile = await getAdminProfile();
-  if (profile.role === "PHARMACIST") {
-    redirect("/");
-  }
+  await requirePageRole([
+    "SUPER_ADMIN",
+    "CLINIC_ADMIN",
+    "DOCTOR",
+    "RECEPTIONIST",
+    "LAB_TECHNICIAN",
+  ]);
 
   const [reports, patients] = await Promise.all([
     getReports(),

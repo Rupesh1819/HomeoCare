@@ -23,20 +23,10 @@ export function InventoryDrawer({
     manufacturer: item?.manufacturer || "",
     batchNumber: item?.batch || "",
     quantity: item?.stock?.toString() || "",
-    expiryDate: item?.expiry ? new Date(item.expiry).toISOString().split('T')[0] : "", // rough handling of string date to input
+    reorderLevel: item?.reorderLevel?.toString() || "10",
+    expiryDate: item?.expiryIso || "",
     unitCost: item?.unitCost?.toString() || "",
   });
-
-  // Since expiry from table is "Sep 2026", we need a better parser if we want to prefill exact date
-  // For simplicity, if we have an item we'll try to parse it, otherwise leave empty
-  if (item && item.expiry && !data.expiryDate) {
-    try {
-      const d = new Date(item.expiry);
-      if (!isNaN(d.getTime())) {
-        data.expiryDate = d.toISOString().split('T')[0];
-      }
-    } catch(e) {}
-  }
 
   const update = (key: keyof typeof data, value: string) =>
     setData((current) => ({ ...current, [key]: value }));
@@ -56,6 +46,7 @@ export function InventoryDrawer({
           manufacturer: data.manufacturer,
           batchNumber: data.batchNumber,
           quantity: parseInt(data.quantity, 10),
+          reorderLevel: parseInt(data.reorderLevel, 10) || 10,
           expiryDate: data.expiryDate,
           unitCost: data.unitCost ? parseFloat(data.unitCost) : undefined,
         });
@@ -67,6 +58,7 @@ export function InventoryDrawer({
           manufacturer: data.manufacturer,
           batchNumber: data.batchNumber,
           quantity: parseInt(data.quantity, 10),
+          reorderLevel: parseInt(data.reorderLevel, 10) || 10,
           expiryDate: data.expiryDate,
           unitCost: data.unitCost ? parseFloat(data.unitCost) : 0,
         });
@@ -158,16 +150,25 @@ export function InventoryDrawer({
                 />
               </label>
               <label>
-                Unit Cost (₹)
+                Reorder Level
                 <input
                   type="number"
-                  step="0.01"
-                  value={data.unitCost}
-                  onChange={(e) => update("unitCost", e.target.value)}
-                  placeholder="e.g. 1.50"
+                  value={data.reorderLevel}
+                  onChange={(e) => update("reorderLevel", e.target.value)}
+                  placeholder="10"
                 />
               </label>
             </div>
+            <label>
+              Unit Cost (₹)
+              <input
+                type="number"
+                step="0.01"
+                value={data.unitCost}
+                onChange={(e) => update("unitCost", e.target.value)}
+                placeholder="e.g. 45.00"
+              />
+            </label>
           </div>
         </div>
 

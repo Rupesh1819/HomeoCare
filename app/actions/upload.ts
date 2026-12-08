@@ -3,25 +3,64 @@
 import { createAdminClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
 import { logAudit } from "@/lib/audit";
+import { requirePermission } from "@/lib/permissions";
+import { getPrimaryClinic } from "@/lib/clinic";
+import { checkRateLimit } from "@/lib/rate-limit";
+import {
+  assertSafeStoragePath,
+  buildPatientReportStorageKey,
+  buildSafeStorageKey,
+  validateUploadedFile,
+} from "@/lib/upload-security";
 
 export async function uploadReport(formData: FormData) {
+  const currentUser = await requirePermission("report:write");
+  const rate = await checkRateLimit("upload", currentUser.id, 30, 10 * 60 * 1000, {
+    failClosed: true,
+  });
+  if (!rate.allowed) {
+    return {
+      success: false,
+      error: `Upload rate limit reached. Try again in ${rate.retryAfterSec}s.`,
+    };
+  }
   const file = formData.get("file") as File;
   const patientId = formData.get("patientId") as string;
   const category = (formData.get("category") as string) || "Other";
-  const uploadedBy = (formData.get("uploadedBy") as string) || "Dr. Madhukar Takpire";
+  const uploadedBy =
+    (formData.get("uploadedBy") as string) ||
+    `${currentUser.firstName} ${currentUser.lastName}`;
 
   if (!file) {
     return { success: false, error: "No file provided" };
   }
-  
-  if (!patientId) {
-    return { success: false, error: "No patient selected" };
+
+  if (!patientId || !/^[a-zA-Z0-9_-]+$/.test(patientId)) {
+    return { success: false, error: "Invalid patient selected" };
   }
 
-  const filename = file.name;
-  const mimeType = file.type;
-  const sizeBytes = file.size;
-  const extension = filename.split(".").pop()?.toUpperCase() || "PDF";
+  const clinic = await getPrimaryClinic(prisma, currentUser.clinicId);
+  if (!clinic) {
+    return { success: false, error: "Clinic context unavailable." };
+  }
+
+  const patient = await prisma.patient.findFirst({
+    where: { id: patientId, clinicId: clinic.id, isArchived: false },
+    select: { id: true, firstName: true, lastName: true },
+  });
+  if (!patient) {
+    return { success: false, error: "Patient record not found." };
+  }
+
+  let validated;
+  try {
+    validated = await validateUploadedFile(file, { kind: "report" });
+  } catch (err: any) {
+    return { success: false, error: err?.message || "Invalid file upload." };
+  }
+
+  const { buffer, mimeType, canonicalExt, safeDisplayName, sizeBytes } = validated;
+  const extension = canonicalExt.toUpperCase();
 
   // Check if Supabase keys are configured
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -38,8 +77,8 @@ export async function uploadReport(formData: FormData) {
       success: true,
       demo: true,
       report: {
-        name: filename,
-        patient: "Elena Rodriguez",
+        name: safeDisplayName,
+        patient: `${patient.firstName} ${patient.lastName}`,
         category,
         date: new Date().toLocaleDateString("en-GB", {
           day: "2-digit",
@@ -53,16 +92,14 @@ export async function uploadReport(formData: FormData) {
 
   try {
     const supabase = await createAdminClient();
-    const arrayBuffer = await file.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
 
-    // Upload to private bucket 'reports'
-    const storagePath = `${patientId}/${Date.now()}_${filename}`;
+    // Upload to private bucket 'reports' using safe UUID storage path
+    const storagePath = buildPatientReportStorageKey(patient.id, canonicalExt);
     const { error: uploadError } = await supabase.storage
       .from("reports")
       .upload(storagePath, buffer, {
         contentType: mimeType,
-        upsert: true,
+        upsert: false,
       });
 
     if (uploadError) {
@@ -74,7 +111,7 @@ export async function uploadReport(formData: FormData) {
       data: {
         patientId,
         category,
-        title: filename,
+        title: safeDisplayName,
         storagePath,
         mimeType,
         sizeBytes: BigInt(sizeBytes),
@@ -82,12 +119,16 @@ export async function uploadReport(formData: FormData) {
       },
     });
 
-    await logAudit("REPORT_UPLOADED", "MedicalReport", dbReport.id, { filename, category, patientId });
+    await logAudit("REPORT_UPLOADED", "MedicalReport", dbReport.id, {
+      filename: safeDisplayName,
+      category,
+      patientId,
+    });
 
-    // Generate a secure temporary signed URL for viewing (expires in 1 hour)
+    // Generate short-lived 5-minute signed URL for immediate upload confirmation preview
     const { data: signedUrlData } = await supabase.storage
       .from("reports")
-      .createSignedUrl(storagePath, 3600);
+      .createSignedUrl(storagePath, 300);
 
     return {
       success: true,
@@ -95,7 +136,7 @@ export async function uploadReport(formData: FormData) {
       report: {
         id: dbReport.id,
         name: dbReport.title,
-        patient: "Patient Record",
+        patient: `${patient.firstName} ${patient.lastName}`,
         category: dbReport.category,
         date: dbReport.createdAt.toLocaleDateString("en-GB", {
           day: "2-digit",
@@ -113,8 +154,17 @@ export async function uploadReport(formData: FormData) {
 }
 
 export async function getReports(query?: string) {
-  const where: any = {};
-  
+  const currentUser = await requirePermission("report:read");
+  const clinic = await getPrimaryClinic(prisma, currentUser.clinicId);
+  if (!clinic) return [];
+
+  const where: any = {
+    patient: {
+      isArchived: false,
+      clinicId: clinic.id,
+    },
+  };
+
   if (query) {
     where.OR = [
       { title: { contains: query, mode: "insensitive" } },
@@ -138,32 +188,7 @@ export async function getReports(query?: string) {
     take: 100,
   });
 
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  const isDemoMode =
-    !supabaseUrl ||
-    !supabaseAnonKey ||
-    supabaseUrl.includes("your-project") ||
-    supabaseAnonKey.includes("your-anon-key");
-
-  let signedUrlsMap: Record<string, string> = {};
-  if (!isDemoMode && reports.length > 0) {
-    try {
-      const supabase = await createAdminClient();
-      const paths = reports.map((r) => r.storagePath);
-      const { data, error } = await supabase.storage.from("reports").createSignedUrls(paths, 3600);
-      if (!error && data) {
-        data.forEach((item) => {
-          if (item.signedUrl && item.path) {
-            signedUrlsMap[item.path] = item.signedUrl;
-          }
-        });
-      }
-    } catch (err) {
-      console.error("Failed to generate signed URLs for reports:", err);
-    }
-  }
-
+  // Do not pre-sign URLs in bulk list responses; callers fetch 300s audited links via getSecureReportUrl().
   return reports.map((r) => ({
     id: r.id,
     name: r.title,
@@ -175,22 +200,68 @@ export async function getReports(query?: string) {
       year: "numeric",
     }),
     type: r.mimeType.split("/").pop()?.toUpperCase() || "FILE",
-    url: signedUrlsMap[r.storagePath] || "#",
+    url: "#",
     storagePath: r.storagePath,
   }));
 }
 
 export async function getSecureReportUrl(storagePath: string, download: boolean = false) {
   try {
+    const user = await requirePermission("report:read");
+    const cleanPath = assertSafeStoragePath(storagePath);
+
+    const clinic = await getPrimaryClinic(prisma, user.clinicId);
+    if (!clinic) {
+      return { success: false, error: "Clinic context unavailable." };
+    }
+
+    const [reportRecord, labRecord] = await Promise.all([
+      prisma.medicalReport.findFirst({
+        where: {
+          storagePath: cleanPath,
+          patient: {
+            isArchived: false,
+            clinicId: clinic.id,
+          },
+        },
+        select: { id: true, patientId: true, title: true },
+      }),
+      prisma.labOrder.findFirst({
+        where: {
+          reportStoragePath: cleanPath,
+          clinicId: clinic.id,
+          patient: {
+            isArchived: false,
+            clinicId: clinic.id,
+          },
+        },
+        select: { id: true, patientId: true },
+      }),
+    ]);
+
+    if (!reportRecord && !labRecord) {
+      return { success: false, error: "Report file record not found." };
+    }
+
     const supabase = await createAdminClient();
     const { data, error } = await supabase.storage
       .from("reports")
-      .createSignedUrl(storagePath, 3600, { download });
+      .createSignedUrl(cleanPath, 300, { download });
 
     if (error || !data) {
       console.error("Failed to generate signed URL:", error);
       return { success: false, error: "Failed to generate secure link." };
     }
+
+    await logAudit(
+      download ? "REPORT_DOWNLOADED" : "REPORT_VIEWED",
+      "MedicalReport",
+      reportRecord?.id || labRecord?.id,
+      {
+        patientId: reportRecord?.patientId || labRecord?.patientId,
+        storagePath: cleanPath,
+      }
+    );
 
     return { success: true, url: data.signedUrl };
   } catch (err: any) {
@@ -200,14 +271,19 @@ export async function getSecureReportUrl(storagePath: string, download: boolean 
 }
 
 export async function uploadClinicLogo(formData: FormData) {
+  const currentUser = await requirePermission("settings:write");
   const file = formData.get("file") as File;
   
   if (!file) {
     return { success: false, error: "No file provided" };
   }
 
-  const filename = file.name;
-  const mimeType = file.type;
+  let validated;
+  try {
+    validated = await validateUploadedFile(file, { kind: "logo" });
+  } catch (err: any) {
+    return { success: false, error: err?.message || "Invalid logo file." };
+  }
 
   // Check if Supabase keys are configured
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -223,17 +299,20 @@ export async function uploadClinicLogo(formData: FormData) {
   }
 
   try {
-    const supabase = await createAdminClient();
-    const arrayBuffer = await file.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
+    const clinic = await getPrimaryClinic(prisma, currentUser.clinicId);
+    if (!clinic) {
+      return { success: false, error: "Clinic context unavailable." };
+    }
 
-    // Upload to public bucket 'public-assets'
-    const storagePath = `clinic/logo_${Date.now()}_${filename}`;
+    const supabase = await createAdminClient();
+
+    // Upload validated image to public bucket 'public-assets' with UUID filename
+    const storagePath = buildSafeStorageKey(["clinic", clinic.id], validated.canonicalExt);
     const { error: uploadError } = await supabase.storage
       .from("public-assets")
-      .upload(storagePath, buffer, {
-        contentType: mimeType,
-        upsert: true,
+      .upload(storagePath, validated.buffer, {
+        contentType: validated.mimeType,
+        upsert: false,
       });
 
     if (uploadError) {
@@ -248,14 +327,11 @@ export async function uploadClinicLogo(formData: FormData) {
     const publicUrl = publicUrlData.publicUrl;
 
     // Update database
-    const clinic = await prisma.clinic.findFirst();
-    if (clinic) {
-      await prisma.clinic.update({
-        where: { id: clinic.id },
-        data: { logoUrl: publicUrl },
-      });
-      await logAudit("SETTINGS_UPDATED", "Clinic", clinic.id, { logoUpdated: true });
-    }
+    await prisma.clinic.update({
+      where: { id: clinic.id },
+      data: { logoUrl: publicUrl },
+    });
+    await logAudit("SETTINGS_UPDATED", "Clinic", clinic.id, { logoUpdated: true });
 
     return { success: true, url: publicUrl };
   } catch (err: any) {

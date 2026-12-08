@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
 import { Check } from "lucide-react";
 import { useAppStore } from "@/lib/store";
 import { Sidebar } from "@/components/layout/Sidebar";
@@ -9,9 +8,18 @@ import { Topbar } from "@/components/layout/Topbar";
 import { BottomNav } from "@/components/layout/BottomNav";
 import { AddPatientDrawer } from "@/components/patients/AddPatientDrawer";
 import { usePathname } from "next/navigation";
+import { logout } from "@/app/actions/auth";
+
+const getTodayEyebrow = () =>
+  new Date().toLocaleDateString("en-IN", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
 
 const pageMeta: Record<string, { title: string; eyebrow: string }> = {
-  "/": { title: "Practice Health", eyebrow: "Friday, 12 June 2026" },
+  "/": { title: "Practice Health", eyebrow: "" },
   "/patients": { title: "Patient Management", eyebrow: "Clinical records" },
   "/appointments": {
     title: "Appointment Center",
@@ -24,6 +32,14 @@ const pageMeta: Record<string, { title: string; eyebrow: string }> = {
   "/prescriptions": {
     title: "Prescription Studio",
     eyebrow: "Clinical documentation",
+  },
+  "/lab-dashboard": {
+    title: "Lab Dashboard",
+    eyebrow: "Diagnostic work queue",
+  },
+  "/lab-master": {
+    title: "Lab Test Master",
+    eyebrow: "Diagnostic catalog",
   },
   "/reports": { title: "Medical Reports", eyebrow: "Secure document center" },
   "/billing": { title: "Billing & Revenue", eyebrow: "Invoices and payments" },
@@ -44,15 +60,20 @@ const pageMeta: Record<string, { title: string; eyebrow: string }> = {
     eyebrow: "Patient communication",
   },
   "/staff": { title: "Staff Management", eyebrow: "Roles and access" },
+  "/audit": { title: "Audit Log", eyebrow: "Compliance & activity" },
   "/settings": { title: "Clinic Settings", eyebrow: "Configuration" },
 };
 
 export default function DashboardClientLayout({
   children,
   settings,
+  userProfile,
+  initialNotifications,
 }: {
   children: ReactNode;
   settings: any;
+  userProfile?: { firstName: string; lastName: string; role: string };
+  initialNotifications?: any[];
 }) {
   const pathname = usePathname();
   const {
@@ -69,25 +90,34 @@ export default function DashboardClientLayout({
     return () => window.clearTimeout(timeout);
   }, [toast, clearToast]);
 
-  const meta = pageMeta[pathname] || { title: "Bhagwati Clinic", eyebrow: "" };
+  const meta =
+    pathname === "/"
+      ? { title: "Practice Health", eyebrow: getTodayEyebrow() }
+      : pageMeta[pathname] || { title: "Bhagwati Clinic", eyebrow: "" };
 
   return (
     <div className="app-shell">
       <Sidebar
         open={sidebarOpen}
         settings={settings}
+        initialRole={userProfile?.role}
         onClose={() => setSidebarOpen(false)}
-        onLogout={() => {
-          // Temporarily handle client logout by clearing cookies and reloading
-          document.cookie.split(";").forEach((c) => {
-            document.cookie = c.replace(/^ +/, "").replace(/=.*/, "=;expires=" + new Date().toUTCString() + ";path=/");
-          });
-          window.location.href = "/login";
+        onLogout={async () => {
+          try {
+            await logout();
+          } finally {
+            window.location.href = "/login";
+          }
         }}
       />
 
       <main className="main-shell">
-        <Topbar title={meta.title} eyebrow={meta.eyebrow} />
+        <Topbar
+          title={meta.title}
+          eyebrow={meta.eyebrow}
+          initialProfile={userProfile}
+          initialNotifications={initialNotifications}
+        />
 
         <div className="content-shell">{children}</div>
       </main>

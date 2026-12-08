@@ -1,18 +1,25 @@
 import { Sparkles } from "lucide-react";
-import { getAppointments } from "@/app/actions/appointments";
+import {
+  getAppointments,
+  getDoctorsForScheduling,
+  getAppointmentInsights,
+} from "@/app/actions/appointments";
+import { getPatients } from "@/app/actions/patients";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel } from "@/components/ui/Panel";
 import { AppointmentSchedule } from "@/components/appointments/AppointmentSchedule";
-import { getAdminProfile } from "@/app/actions/settings";
-import { redirect } from "next/navigation";
+import { requirePageRole } from "@/lib/auth";
 
 export default async function AppointmentsPage() {
-  const profile = await getAdminProfile();
-  if (profile.role === "LAB_TECHNICIAN" || profile.role === "PHARMACIST") {
-    redirect("/");
-  }
+  await requirePageRole(["SUPER_ADMIN", "CLINIC_ADMIN", "DOCTOR", "RECEPTIONIST"]);
 
-  const appointments = await getAppointments();
+  const todayIso = new Date().toISOString().split("T")[0];
+  const [appointments, doctors, patients, insights] = await Promise.all([
+    getAppointments({ dateIso: todayIso, view: "day" }),
+    getDoctorsForScheduling(),
+    getPatients(),
+    getAppointmentInsights(),
+  ]);
 
   const today = new Date();
   const dayName = today.toLocaleDateString("en-IN", { weekday: "long" });
@@ -21,42 +28,67 @@ export default async function AppointmentsPage() {
   return (
     <div className="page-stack">
       <PageHeader
-        title="Today's clinical schedule"
-        description="Coordinate doctors, rooms, and patient arrival status from one live view."
+        title="Clinical schedule &amp; OPD queue"
+        description="Coordinate doctors, waiting tokens, date navigation, and patient arrival status from one live view."
       />
       <div className="schedule-grid">
         <Panel className="calendar-panel">
           <div className="panel-heading">
             <div>
-              <span className="panel-kicker">{dayName.toUpperCase()}, {dateStr.toUpperCase()}</span>
-              <h3>Today&apos;s schedule</h3>
+              <span className="panel-kicker">
+                {dayName.toUpperCase()}, {dateStr.toUpperCase()}
+              </span>
+              <h3>Schedule &amp; live queue</h3>
             </div>
-            <span className="count-pill">{appointments.length} appointments</span>
+            <span className="count-pill">{appointments.length} today</span>
           </div>
-          <AppointmentSchedule appointments={appointments} />
+          <AppointmentSchedule
+            appointments={appointments}
+            doctors={doctors}
+            patients={patients.map((p) => ({
+              dbId: p.dbId,
+              id: p.id,
+              name: p.name,
+              mobile: p.mobile,
+            }))}
+            initialDateIso={todayIso}
+          />
         </Panel>
         <aside className="page-stack">
           <Panel className="insight-card">
             <span className="card-icon">
               <Sparkles size={20} />
             </span>
-            <span className="panel-kicker">OPTIMIZATION INSIGHT</span>
-            <h3>Thursday mornings are fully booked</h3>
+            <span className="panel-kicker">LIVE OPD QUEUE</span>
+            <h3>
+              {insights.waiting} patient{insights.waiting === 1 ? "" : "s"} waiting
+            </h3>
             <p>
-              Consider opening two evening slots to accommodate five pending
-              patient requests.
+              {insights.upcomingCount} upcoming confirmed/scheduled visit
+              {insights.upcomingCount === 1 ? "" : "s"} across the clinic.
             </p>
-            <button className="button button-light button-full">
-              Review requests
-            </button>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginTop: "8px", fontSize: "0.82rem" }}>
+              <div>
+                <small style={{ color: "var(--muted)", display: "block" }}>Completed</small>
+                <strong>{insights.completed}</strong>
+              </div>
+              <div>
+                <small style={{ color: "var(--muted)", display: "block" }}>No-Show / Cancelled</small>
+                <strong>{insights.noShow + insights.cancelled}</strong>
+              </div>
+            </div>
           </Panel>
           <Panel className="efficiency-card">
             <div className="progress-ring">
-              <strong>94%</strong>
+              <strong>{insights.attendanceRate}%</strong>
               <span>attendance</span>
             </div>
             <h3>Schedule efficiency</h3>
-            <p>Confirmed attendance is 6% above the clinic average.</p>
+            <p>
+              Based on {insights.completed} completed vs{" "}
+              {insights.completed + insights.cancelled + insights.noShow} concluded
+              appointments.
+            </p>
           </Panel>
         </aside>
       </div>

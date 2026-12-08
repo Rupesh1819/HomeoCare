@@ -3,8 +3,14 @@
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 import { logAudit } from "@/lib/audit";
+import { requirePermission } from "@/lib/permissions";
+import { createAdminClient } from "@/lib/supabase/server";
+import { getPrimaryBranch, getPrimaryClinic } from "@/lib/clinic";
+import { staffInviteSchema } from "@/lib/validation";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 export async function getStaff() {
+  await requirePermission("staff:read");
   const staffUsers = await prisma.user.findMany({
     where: {
       role: { not: "PATIENT" },
@@ -26,16 +32,13 @@ export async function getStaff() {
     PHARMACIST: "Pharmacist",
   };
 
+  let recentActiveCount = 0;
   const formattedStaff = staffUsers.map((u) => {
-    // Determine status (mocked slightly based on lastLoginAt, fallback to Online for first 3)
-    let status = "Offline";
-    if (u.lastLoginAt) {
-      const isRecent = Date.now() - u.lastLoginAt.getTime() < 15 * 60 * 1000;
-      status = isRecent ? "Online" : "Offline";
-    } else {
-      // Seed data doesn't have lastLoginAt, so make them Online/In consultation for demo purposes
-      status = u.role === "DOCTOR" ? "Online" : "Offline";
-    }
+    const isRecent =
+      Boolean(u.lastLoginAt) &&
+      Date.now() - u.lastLoginAt!.getTime() < 15 * 60 * 1000;
+    if (isRecent) recentActiveCount += 1;
+    const status = isRecent ? "Online" : "Offline";
 
     return {
       id: u.id,
@@ -70,12 +73,10 @@ export async function getStaff() {
       totalStaff,
       activeDoctors,
       rolesConfigured,
-      activeSessions: Math.max(1, Math.round(totalStaff * 0.4)), // 40% of staff active sessions
+      activeSessions: recentActiveCount,
     },
   };
 }
-
-import { createAdminClient } from "@/lib/supabase/server";
 
 export async function updateStaff(data: {
   id: string;
@@ -86,6 +87,7 @@ export async function updateStaff(data: {
   specialization?: string;
   registrationNo?: string;
 }) {
+  const currentUser = await requirePermission("staff:manage");
   const user = await prisma.user.findUnique({
     where: { id: data.id },
     include: { doctor: true },
@@ -93,6 +95,16 @@ export async function updateStaff(data: {
 
   if (!user) {
     return { success: false, error: "Staff member not found" };
+  }
+
+  if (
+    (user.role === "SUPER_ADMIN" || user.email === "doctor@bhagavaticlinic.in") &&
+    currentUser.role !== "SUPER_ADMIN"
+  ) {
+    return {
+      success: false,
+      error: "Forbidden: Only a Super Admin can modify a Super Admin account.",
+    };
   }
 
   // Ensure role exists
@@ -156,42 +168,54 @@ export async function updateStaff(data: {
 }
 
 export async function inviteStaff(formData: FormData) {
-  const firstName = formData.get("firstName") as string;
-  const lastName = formData.get("lastName") as string;
-  const email = formData.get("email") as string;
-  const password = formData.get("password") as string;
-  const role = formData.get("role") as any;
-  const specialty = formData.get("specialty") as string;
+  const currentUser = await requirePermission("staff:manage");
+  const rate = await checkRateLimit("invite", currentUser.id, 10, 15 * 60 * 1000, {
+    failClosed: true,
+  });
+  if (!rate.allowed) {
+    return {
+      success: false,
+      error: `Staff invite rate limit reached. Try again in ${rate.retryAfterSec}s.`,
+    };
+  }
+  const parsed = staffInviteSchema.safeParse({
+    firstName: String(formData.get("firstName") || ""),
+    lastName: String(formData.get("lastName") || ""),
+    email: String(formData.get("email") || ""),
+    password: String(formData.get("password") || ""),
+    role: String(formData.get("role") || ""),
+    specialty: String(formData.get("specialty") || "") || undefined,
+  });
 
-  if (!firstName || !lastName || !email || !role || !password) {
-    return { success: false, error: "Missing required fields" };
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: parsed.error.issues[0]?.message || "Invalid staff invite input.",
+    };
   }
 
-  if (!["CLINIC_ADMIN", "DOCTOR", "RECEPTIONIST", "ACCOUNTANT", "LAB_TECHNICIAN", "PHARMACIST"].includes(role)) {
-    return { success: false, error: "Invalid role selected" };
-  }
+  const { firstName, lastName, email, password, role, specialty } = parsed.data;
 
-  // Get first clinic and branch for assignment
-  const clinic = await prisma.clinic.findFirst();
-  const branch = await prisma.branch.findFirst();
+  // Get primary clinic and branch for assignment
+  const clinic = await getPrimaryClinic(prisma, currentUser.clinicId);
+  const branch = clinic ? await getPrimaryBranch(clinic.id) : null;
 
   if (!clinic || !branch) {
     return { success: false, error: "System not fully initialized (missing Clinic/Branch)" };
   }
 
+  let createdAuthUserId: string | null = null;
+  const supabase = await createAdminClient();
   try {
-    const supabase = await createAdminClient();
-
     // 1. Create User in Supabase Auth
-    // Use the provided password. 
     const { data: authData, error: authError } = await supabase.auth.admin.createUser({
       email,
-      password: password,
+      password,
       email_confirm: true,
       user_metadata: {
         first_name: firstName,
         last_name: lastName,
-        role: role,
+        role,
       },
     });
 
@@ -203,9 +227,10 @@ export async function inviteStaff(formData: FormData) {
     if (!authData.user) {
       return { success: false, error: "Failed to create user in Auth provider" };
     }
+    createdAuthUserId = authData.user.id;
 
     // 2. Insert User into Prisma
-    await prisma.$transaction(async (tx) => {
+    const createdUserId = await prisma.$transaction(async (tx) => {
       const newUser = await tx.user.create({
         data: {
           id: authData.user.id, // match Supabase UUID
@@ -219,31 +244,43 @@ export async function inviteStaff(formData: FormData) {
         },
       });
 
-      await logAudit("STAFF_INVITED", "User", newUser.id, { role, email, name: `${firstName} ${lastName}` });
-
       // 3. If DOCTOR, insert Doctor record
       if (role === "DOCTOR") {
         await tx.doctor.create({
           data: {
             userId: newUser.id,
             branchId: branch.id,
-            registrationNo: `REG-${Date.now()}`, // Auto-generate for now
+            registrationNo: `REG-${Date.now()}`,
             specialization: specialty || "General Practitioner",
             consultationFee: 500,
           },
         });
       }
+
+      return newUser.id;
     });
 
+    await logAudit("STAFF_INVITED", "User", createdUserId, { role, email, name: `${firstName} ${lastName}` });
+
     revalidatePath("/staff");
-    return { success: true, message: "Staff member invited successfully! Password: " + password };
+    return {
+      success: true,
+      message: `${firstName} ${lastName} (${role}) invited successfully. Share credentials via a secure channel.`,
+    };
   } catch (error: any) {
+    if (createdAuthUserId) {
+      await supabase.auth.admin.deleteUser(createdAuthUserId).catch(() => {});
+    }
     console.error("Staff invite error:", error);
     return { success: false, error: error.message || "An unexpected error occurred" };
   }
 }
 
 export async function deleteStaff(userId: string) {
+  const currentUser = await requirePermission("staff:manage");
+  if (userId === currentUser.id) {
+    return { success: false, error: "You cannot revoke your own active account." };
+  }
   if (!userId) {
     return { success: false, error: "No user ID provided" };
   }
@@ -251,8 +288,18 @@ export async function deleteStaff(userId: string) {
   try {
     // Retrieve the user to find their authUserId (since seeded users use CUIDs for the main ID)
     const dbUser = await prisma.user.findUnique({ where: { id: userId } });
-    if (!dbUser) {
-      return { success: false, error: "User not found in database" };
+    if (!dbUser || dbUser.clinicId !== currentUser.clinicId) {
+      return { success: false, error: "User not found in your clinic" };
+    }
+
+    if (
+      (dbUser.role === "SUPER_ADMIN" || dbUser.email === "doctor@bhagavaticlinic.in") &&
+      currentUser.role !== "SUPER_ADMIN"
+    ) {
+      return {
+        success: false,
+        error: "Forbidden: Only a Super Admin can revoke a Super Admin account.",
+      };
     }
 
     const authId = dbUser.authUserId || userId;

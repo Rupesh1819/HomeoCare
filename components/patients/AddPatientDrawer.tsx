@@ -21,14 +21,23 @@ export function AddPatientDrawer() {
     address: "",
     city: "Pune",
     state: "Maharashtra",
+    postalCode: "",
+    country: "India",
     complaint: "",
     symptoms: "",
     disease: "",
     allergies: "",
+    previousTreatments: "",
     emergencyName: "",
     emergencyRelation: "",
     emergencyMobile: "",
   });
+  const [dataProcessingConsent, setDataProcessingConsent] = useState(false);
+  const [treatmentConsent, setTreatmentConsent] = useState(false);
+  const [whatsappConsent, setWhatsappConsent] = useState(false);
+  const [smsConsent, setSmsConsent] = useState(false);
+  const [guardianName, setGuardianName] = useState("");
+  const [guardianRelation, setGuardianRelation] = useState("");
 
   const update = (key: keyof typeof data, value: string) =>
     setData((current) => ({ ...current, [key]: value }));
@@ -45,6 +54,15 @@ export function AddPatientDrawer() {
       return;
     }
 
+    if (!dataProcessingConsent) {
+      notify("Please confirm patient Privacy Notice acknowledgment before registering.");
+      return;
+    }
+    if (!treatmentConsent) {
+      notify("Please confirm separate consent for medical consultation & digital record keeping.");
+      return;
+    }
+
     setSaving(true);
     try {
       const genderMap: Record<string, string> = {
@@ -52,6 +70,10 @@ export function AddPatientDrawer() {
         Female: "FEMALE",
         Other: "OTHER",
       };
+
+      const fullAddress = [data.address.trim(), data.postalCode.trim()]
+        .filter(Boolean)
+        .join(" - ");
 
       await createPatient({
         firstName: data.firstName,
@@ -61,11 +83,25 @@ export function AddPatientDrawer() {
         email: data.email || undefined,
         dateOfBirth: data.dob || undefined,
         chiefComplaint: data.complaint || undefined,
+        symptoms: data.symptoms || undefined,
         disease: data.disease || undefined,
-        address: data.address || undefined,
+        address: fullAddress || undefined,
         city: data.city || undefined,
         state: data.state || undefined,
+        country: data.country || "India",
         allergyHistory: data.allergies || undefined,
+        previousTreatments: data.previousTreatments || undefined,
+        emergencyName: data.emergencyName || undefined,
+        emergencyRelation: data.emergencyRelation || undefined,
+        emergencyMobile: data.emergencyMobile || undefined,
+        consents: {
+          dataProcessing: dataProcessingConsent,
+          medicalTreatment: treatmentConsent,
+          whatsappOptIn: whatsappConsent,
+          smsOptIn: smsConsent,
+          guardianName: guardianName || undefined,
+          guardianRelation: guardianRelation || undefined,
+        },
       });
 
       notify(`${data.firstName} ${data.lastName} was registered successfully.`);
@@ -168,12 +204,19 @@ export function AddPatientDrawer() {
       <div className="form-grid">
         <label>
           Postal code
-          <input placeholder="411001" />
+          <input
+            value={data.postalCode}
+            onChange={(e) => update("postalCode", e.target.value)}
+            placeholder="411001"
+          />
         </label>
         <label>
           Country
-          <select>
-            <option>India</option>
+          <select
+            value={data.country}
+            onChange={(e) => update("country", e.target.value)}
+          >
+            <option value="India">India</option>
           </select>
         </label>
       </div>
@@ -214,7 +257,11 @@ export function AddPatientDrawer() {
       </div>
       <label>
         Previous treatments
-        <textarea placeholder="Medication and prior care" />
+        <textarea
+          value={data.previousTreatments}
+          onChange={(e) => update("previousTreatments", e.target.value)}
+          placeholder="Medication and prior care"
+        />
       </label>
     </div>,
     <div className="drawer-form" key="emergency">
@@ -241,16 +288,84 @@ export function AddPatientDrawer() {
           />
         </label>
       </div>
-      <div className="consent-card">
-        <ShieldCheck size={21} />
-        <div>
-          <strong>Patient consent</strong>
-          <p>
-            Confirm consent for secure digital records and appointment
-            communication.
-          </p>
+      <div className="form-grid">
+        <label>
+          Guardian Name (if minor / unable to consent)
+          <input
+            value={guardianName}
+            onChange={(e) => setGuardianName(e.target.value)}
+            placeholder="Optional parent / legal guardian"
+          />
+        </label>
+        <label>
+          Guardian Relationship
+          <input
+            value={guardianRelation}
+            onChange={(e) => setGuardianRelation(e.target.value)}
+            placeholder="e.g. Father, Mother, Spouse"
+          />
+        </label>
+      </div>
+      <div style={{ display: "grid", gap: "8px", marginTop: "8px" }}>
+        <div className="consent-card">
+          <ShieldCheck size={20} />
+          <div>
+            <strong>1. Privacy Notice &amp; Personal Data Processing *</strong>
+            <p>
+              Patient has received and acknowledged the clinic Privacy Notice explaining
+              clinical care data use, rights, and grievance redressal.
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            checked={dataProcessingConsent}
+            onChange={(e) => setDataProcessingConsent(e.target.checked)}
+          />
         </div>
-        <input type="checkbox" defaultChecked />
+        <div className="consent-card">
+          <ShieldCheck size={20} />
+          <div>
+            <strong>2. Medical Treatment &amp; Digital Record Keeping *</strong>
+            <p>
+              Separate consent for maintaining clinical consultation, prescription,
+              and diagnostic records in the clinic EMR.
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            checked={treatmentConsent}
+            onChange={(e) => setTreatmentConsent(e.target.checked)}
+          />
+        </div>
+        <div className="consent-card">
+          <ShieldCheck size={20} />
+          <div>
+            <strong>3. Optional WhatsApp Appointment &amp; Follow-Up Reminders</strong>
+            <p>
+              Optional — patient opts in to appointment/follow-up reminders via WhatsApp
+              (can be withdrawn anytime).
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            checked={whatsappConsent}
+            onChange={(e) => setWhatsappConsent(e.target.checked)}
+          />
+        </div>
+        <div className="consent-card">
+          <ShieldCheck size={20} />
+          <div>
+            <strong>4. Optional SMS Clinic Reminders</strong>
+            <p>
+              Optional — patient opts in to receive clinic reminders via SMS.
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            checked={smsConsent}
+            onChange={(e) => setSmsConsent(e.target.checked)}
+          />
+        </div>
       </div>
       <div className="registration-summary">
         <span className="panel-kicker">READY TO REGISTER</span>

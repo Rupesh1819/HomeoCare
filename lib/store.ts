@@ -1,12 +1,10 @@
 "use client";
 
 import { create } from "zustand";
-import {
-  patients as initialPatients,
-  appointments as initialAppointments,
-  type Patient,
-  type Appointment,
-  type AppointmentStatus,
+import type {
+  Patient,
+  Appointment,
+  AppointmentStatus,
 } from "@/lib/data";
 
 type AppState = {
@@ -77,7 +75,7 @@ export const useAppStore = create<AppState>((set) => ({
   setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
 
   /* patients */
-  patients: initialPatients,
+  patients: [],
   addPatient: (patient) =>
     set((state) => ({
       patients: [patient, ...state.patients],
@@ -87,7 +85,7 @@ export const useAppStore = create<AppState>((set) => ({
   setAddingPatient: (addingPatient) => set({ addingPatient }),
 
   /* appointments */
-  appointments: initialAppointments,
+  appointments: [],
   setAppointments: (fn) =>
     set((state) => ({ appointments: fn(state.appointments) })),
   updateAppointmentStatus: (id, status) =>

@@ -4,6 +4,10 @@ import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 import { logAudit } from "@/lib/audit";
 import { createAdminClient } from "@/lib/supabase/server";
+import { requirePermission } from "@/lib/permissions";
+import { getPrimaryClinic } from "@/lib/clinic";
+import { buildLabReportStorageKey, validateUploadedFile } from "@/lib/upload-security";
+import { labTestCreateSchema, labTestUpdateSchema } from "@/lib/validation";
 
 export type LabTestInput = {
   name: string;
@@ -26,11 +30,12 @@ const DEFAULT_LAB_TESTS = [
 ];
 
 export async function seedDefaultLabTests() {
-  const clinic = await prisma.clinic.findFirst();
+  await requirePermission("lab:catalog");
+  const clinic = await getPrimaryClinic();
   if (!clinic) throw new Error("No clinic found.");
 
-  const existingCount = await prisma.labTest.count({ where: { clinicId: clinic.id } });
-  if (existingCount > 0) return;
+  const existingCount = await prisma.labTest.count();
+  if (existingCount > 0) return { seeded: 0 };
 
   for (const test of DEFAULT_LAB_TESTS) {
     await prisma.labTest.create({
@@ -46,13 +51,14 @@ export async function seedDefaultLabTests() {
   }
 
   revalidatePath("/lab-master");
+  revalidatePath("/prescriptions");
+  return { seeded: DEFAULT_LAB_TESTS.length };
 }
 
 export async function getLabTests(category?: string) {
-  const clinic = await prisma.clinic.findFirst();
-  if (!clinic) return [];
+  await requirePermission("lab:catalog");
 
-  const where: any = { clinicId: clinic.id };
+  const where: any = {};
   if (category && category !== "All") {
     where.category = category;
   }
@@ -74,38 +80,55 @@ export async function getLabTests(category?: string) {
 }
 
 export async function createLabTest(data: LabTestInput) {
-  const clinic = await prisma.clinic.findFirst();
-  if (!clinic) throw new Error("No clinic found.");
+  await requirePermission("lab:catalog");
+  const parsed = labTestCreateSchema.safeParse(data);
+  if (!parsed.success) {
+    throw new Error(parsed.error.issues[0]?.message || "Invalid lab test input.");
+  }
 
-  if (!data.name.trim()) throw new Error("Test name is required.");
+  const clinic = await getPrimaryClinic();
+  if (!clinic) throw new Error("No clinic found.");
 
   const labTest = await prisma.labTest.create({
     data: {
       clinicId: clinic.id,
-      name: data.name.trim(),
-      category: data.category || "Blood Tests",
-      price: data.price || 0,
-      description: data.description?.trim(),
-      active: data.active ?? true,
+      name: parsed.data.name,
+      category: parsed.data.category,
+      price: parsed.data.price,
+      description: parsed.data.description,
+      active: parsed.data.active ?? true,
     },
   });
 
-  await logAudit("LAB_TEST_CREATED", "LabTest", labTest.id, { name: labTest.name, price: data.price });
+  await logAudit("LAB_TEST_CREATED", "LabTest", labTest.id, { name: labTest.name, price: parsed.data.price });
 
   revalidatePath("/lab-master");
   revalidatePath("/prescriptions");
-  return labTest;
+  return {
+    id: labTest.id,
+    name: labTest.name,
+    category: labTest.category,
+    price: Number(labTest.price),
+    description: labTest.description || "",
+    active: labTest.active,
+  };
 }
 
 export async function updateLabTest(id: string, data: Partial<LabTestInput>) {
+  await requirePermission("lab:catalog");
+  const parsed = labTestUpdateSchema.safeParse(data);
+  if (!parsed.success) {
+    throw new Error(parsed.error.issues[0]?.message || "Invalid lab test update.");
+  }
+
   const labTest = await prisma.labTest.update({
     where: { id },
     data: {
-      ...(data.name ? { name: data.name.trim() } : {}),
-      ...(data.category ? { category: data.category } : {}),
-      ...(data.price !== undefined ? { price: data.price } : {}),
-      ...(data.description !== undefined ? { description: data.description.trim() } : {}),
-      ...(data.active !== undefined ? { active: data.active } : {}),
+      ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
+      ...(parsed.data.category !== undefined ? { category: parsed.data.category } : {}),
+      ...(parsed.data.price !== undefined ? { price: parsed.data.price } : {}),
+      ...(parsed.data.description !== undefined ? { description: parsed.data.description } : {}),
+      ...(parsed.data.active !== undefined ? { active: parsed.data.active } : {}),
     },
   });
 
@@ -113,10 +136,32 @@ export async function updateLabTest(id: string, data: Partial<LabTestInput>) {
 
   revalidatePath("/lab-master");
   revalidatePath("/prescriptions");
-  return labTest;
+  return {
+    id: labTest.id,
+    name: labTest.name,
+    category: labTest.category,
+    price: Number(labTest.price),
+    description: labTest.description || "",
+    active: labTest.active,
+  };
 }
 
 export async function deleteLabTest(id: string) {
+  await requirePermission("lab:catalog");
+  const linkedOrders = await prisma.labOrder.count({
+    where: { labTestId: id },
+  });
+  if (linkedOrders > 0) {
+    await prisma.labTest.update({
+      where: { id },
+      data: { active: false },
+    });
+    await logAudit("LAB_TEST_DEACTIVATED", "LabTest", id, { linkedOrders });
+    revalidatePath("/lab-master");
+    revalidatePath("/prescriptions");
+    return;
+  }
+
   await prisma.labTest.delete({
     where: { id },
   });
@@ -128,6 +173,7 @@ export async function deleteLabTest(id: string) {
 }
 
 export async function toggleLabTestStatus(id: string, active: boolean) {
+  await requirePermission("lab:catalog");
   await prisma.labTest.update({
     where: { id },
     data: { active },
@@ -142,10 +188,11 @@ export async function getLabOrders(filters?: {
   search?: string;
   todayOnly?: boolean;
 }) {
-  const clinic = await prisma.clinic.findFirst();
-  if (!clinic) return [];
+  const currentUser = await requirePermission("lab:order_read");
 
-  const where: any = { clinicId: clinic.id };
+  const where: any = {
+    clinicId: currentUser.clinicId,
+  };
 
   if (filters?.status && filters.status !== "ALL") {
     where.status = filters.status;
@@ -185,7 +232,7 @@ export async function getLabOrders(filters?: {
     take: 100,
   });
 
-  return orders.map((o) => ({
+  const result = orders.map((o) => ({
     id: o.id,
     patientId: o.patientId,
     patientName: `${o.patient.firstName} ${o.patient.lastName}`,
@@ -211,16 +258,31 @@ export async function getLabOrders(filters?: {
     }),
     completedAt: o.completedAt ? o.completedAt.toISOString() : null,
   }));
+
+  await logAudit("LAB_ORDER_LIST_VIEWED", "LabOrder", undefined, {
+    count: result.length,
+    filtered: Boolean(filters?.search || (filters?.status && filters.status !== "ALL")),
+  });
+
+  return result;
 }
 
 export async function updateLabOrderStatus(orderId: string, status: "PENDING" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED") {
+  const currentUser = await requirePermission("lab:order_write");
+  const existing = await prisma.labOrder.findFirst({
+    where: { id: orderId, clinicId: currentUser.clinicId },
+    select: { id: true },
+  });
+  if (!existing) {
+    throw new Error("Lab order not found for your clinic.");
+  }
   const data: any = { status };
   if (status === "COMPLETED") {
     data.completedAt = new Date();
   }
 
   const order = await prisma.labOrder.update({
-    where: { id: orderId },
+    where: { id: existing.id },
     data,
   });
 
@@ -233,17 +295,22 @@ export async function updateLabOrderStatus(orderId: string, status: "PENDING" | 
 }
 
 export async function uploadLabReport(formData: FormData) {
+  const currentUser = await requirePermission("lab:order_write");
   const file = formData.get("file") as File;
   const orderId = formData.get("orderId") as string;
   const notes = (formData.get("notes") as string) || "";
-  const uploadedBy = (formData.get("uploadedBy") as string) || "Lab Assistant";
+  const uploadedBy = (formData.get("uploadedBy") as string) || `${currentUser.firstName} ${currentUser.lastName}`;
 
   if (!orderId) {
     return { success: false, error: "No Lab Order ID provided" };
   }
 
-  const order = await prisma.labOrder.findUnique({
-    where: { id: orderId },
+  const order = await prisma.labOrder.findFirst({
+    where: {
+      id: orderId,
+      clinicId: currentUser.clinicId,
+      patient: { clinicId: currentUser.clinicId, isArchived: false },
+    },
     include: { patient: true, labTest: true },
   });
 
@@ -268,9 +335,14 @@ export async function uploadLabReport(formData: FormData) {
     return { success: true, message: "Status updated to Completed" };
   }
 
-  const filename = file.name;
-  const mimeType = file.type;
-  const sizeBytes = file.size;
+  let validated;
+  try {
+    validated = await validateUploadedFile(file, { kind: "report" });
+  } catch (err: any) {
+    return { success: false, error: err?.message || "Invalid report file." };
+  }
+
+  const { buffer, mimeType, canonicalExt, safeDisplayName, sizeBytes } = validated;
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -280,34 +352,24 @@ export async function uploadLabReport(formData: FormData) {
     supabaseUrl.includes("your-project") ||
     supabaseAnonKey.includes("your-anon-key");
 
-  let storagePath = `lab-reports/${order.patientId}/${Date.now()}_${filename}`;
-  let reportUrl = "#";
+  const storagePath = buildLabReportStorageKey(order.patientId, canonicalExt);
+  let reportUrl: string | null = null;
 
   if (!isDemoMode) {
-    try {
-      const supabase = await createAdminClient();
-      const arrayBuffer = await file.arrayBuffer();
-      const buffer = Buffer.from(arrayBuffer);
+    const supabase = await createAdminClient();
+    const { error: uploadError } = await supabase.storage
+      .from("reports")
+      .upload(storagePath, buffer, {
+        contentType: mimeType,
+        upsert: false,
+      });
 
-      const { error: uploadError } = await supabase.storage
-        .from("reports")
-        .upload(storagePath, buffer, {
-          contentType: mimeType,
-          upsert: true,
-        });
-
-      if (uploadError) throw uploadError;
-
-      const { data: signedData } = await supabase.storage
-        .from("reports")
-        .createSignedUrl(storagePath, 86400 * 365); // 1 year
-
-      reportUrl = signedData?.signedUrl || "#";
-    } catch (err: any) {
-      console.error("Storage upload failed, falling back to database metadata:", err);
+    if (uploadError) {
+      return { success: false, error: uploadError.message || "Storage upload failed." };
     }
+    // Never store long-lived signed URLs in DB; consumers fetch 300s audited URLs on demand.
   } else {
-    reportUrl = `/demo-report-${filename}`;
+    reportUrl = `/demo-report-${safeDisplayName}`;
   }
 
   // Create MedicalReport record
@@ -323,7 +385,7 @@ export async function uploadLabReport(formData: FormData) {
     },
   });
 
-  // Update LabOrder
+  // Update LabOrder (reportUrl omitted so private bucket always requires server-side 300s URL signing)
   await prisma.labOrder.update({
     where: { id: orderId },
     data: {
@@ -349,8 +411,13 @@ export async function uploadLabReport(formData: FormData) {
 }
 
 export async function getPatientLabOrders(patientId: string) {
+  const currentUser = await requirePermission("lab:order_read");
   const orders = await prisma.labOrder.findMany({
-    where: { patientId },
+    where: {
+      patientId,
+      clinicId: currentUser.clinicId,
+      patient: { clinicId: currentUser.clinicId, isArchived: false },
+    },
     include: {
       doctor: true,
       labTest: true,

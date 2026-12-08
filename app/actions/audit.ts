@@ -1,15 +1,40 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
-import { getAdminProfile } from "@/app/actions/settings";
+import { logAudit } from "@/lib/audit";
+import { requirePermission, type Permission } from "@/lib/permissions";
+
+const EXPORT_MODULE_PERMISSION: Record<string, Permission> = {
+  Patient: "patient:read",
+  Invoice: "billing:read",
+  Prescription: "prescription:read",
+  Treatment: "clinical:read",
+  LabOrder: "lab:order_read",
+  MedicineBatch: "inventory:read",
+  AuditLog: "audit:read",
+};
+
+export async function recordExportAudit(input: {
+  format: "PDF" | "CSV" | "PRINT";
+  module: keyof typeof EXPORT_MODULE_PERMISSION;
+  count?: number;
+  entityId?: string;
+}) {
+  const permission = EXPORT_MODULE_PERMISSION[input.module];
+  if (!permission) {
+    throw new Error("Unsupported export module.");
+  }
+  const currentUser = await requirePermission(permission);
+  await logAudit(`DATA_EXPORT_${input.format}`, input.module, input.entityId || currentUser.clinicId, {
+    format: input.format,
+    module: input.module,
+    recordCount: typeof input.count === "number" ? input.count : 1,
+  });
+  return { success: true };
+}
 
 export async function getAuditLogs() {
-  const profile = await getAdminProfile();
-  
-  // Only Clinic Admins and Super Admins can view audit logs
-  if (profile.role !== "CLINIC_ADMIN" && profile.role !== "SUPER_ADMIN") {
-    throw new Error("Unauthorized access to audit logs.");
-  }
+  await requirePermission("audit:read");
 
   const logs = await prisma.auditLog.findMany({
     include: {
@@ -26,7 +51,7 @@ export async function getAuditLogs() {
     take: 100,
   });
 
-  return logs.map(log => ({
+  return logs.map((log) => ({
     id: log.id,
     action: log.action,
     entity: log.entity,

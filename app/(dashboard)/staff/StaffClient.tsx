@@ -155,8 +155,6 @@ export function StaffClient({ data }: { data: StaffData }) {
           </select>
           <select>
             <option>All branches</option>
-            <option>Navgaon</option>
-            <option>Aundh Branch</option>
           </select>
         </div>
         <div className="staff-grid">
@@ -166,7 +164,7 @@ export function StaffClient({ data }: { data: StaffData }) {
             </div>
           ) : (
             filteredStaff.map((member) => (
-              <article className="staff-card" key={member.name}>
+              <article className="staff-card" key={member.id}>
                 <header>
                   <span className="avatar avatar-large">{member.initials}</span>
                   <div className="card-actions">

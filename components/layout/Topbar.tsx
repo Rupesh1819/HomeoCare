@@ -15,7 +15,17 @@ import { getAdminProfile } from "@/app/actions/settings";
 import { getNotifications, markAllAsRead } from "@/app/actions/notifications";
 import { GlobalSearch } from "./GlobalSearch";
 
-export function Topbar({ title, eyebrow }: { title: string; eyebrow: string }) {
+export function Topbar({
+  title,
+  eyebrow,
+  initialProfile,
+  initialNotifications,
+}: {
+  title: string;
+  eyebrow: string;
+  initialProfile?: { firstName: string; lastName: string; role: string };
+  initialNotifications?: any[];
+}) {
   const {
     darkMode,
     toggleTheme,
@@ -26,9 +36,11 @@ export function Topbar({ title, eyebrow }: { title: string; eyebrow: string }) {
     notify,
   } = useAppStore();
 
-  const [profile, setProfile] = useState<{ firstName: string; lastName: string; role: string } | null>(null);
+  const [profile, setProfile] = useState<{ firstName: string; lastName: string; role: string } | null>(
+    initialProfile || null
+  );
   const [showNotifications, setShowNotifications] = useState(false);
-  const [notifications, setNotifications] = useState<any[]>([]);
+  const [notifications, setNotifications] = useState<any[]>(initialNotifications || []);
 
   const fetchAlerts = async () => {
     try {
@@ -40,18 +52,24 @@ export function Topbar({ title, eyebrow }: { title: string; eyebrow: string }) {
   };
 
   useEffect(() => {
-    getAdminProfile().then(p => {
-      setProfile({
-        firstName: p.firstName,
-        lastName: p.lastName,
-        role: p.role || "Admin"
-      });
-    }).catch(console.error);
+    if (!initialProfile) {
+      getAdminProfile()
+        .then((p) => {
+          setProfile({
+            firstName: p.firstName,
+            lastName: p.lastName,
+            role: p.role || "Admin",
+          });
+        })
+        .catch(console.error);
+    }
 
-    fetchAlerts();
-    const interval = setInterval(fetchAlerts, 10000); // 10 seconds polling
+    if (!initialNotifications) {
+      fetchAlerts();
+    }
+    const interval = setInterval(fetchAlerts, 60000); // 60 seconds polling
     return () => clearInterval(interval);
-  }, []);
+  }, [initialProfile, initialNotifications]);
 
   const handleMarkAsRead = async () => {
     await markAllAsRead();
@@ -59,12 +77,22 @@ export function Topbar({ title, eyebrow }: { title: string; eyebrow: string }) {
     setShowNotifications(false);
   };
 
-  const fullName = profile ? `${profile.firstName} ${profile.lastName}` : "Dr. Madhukar Takpire";
-  const initials = profile ? `${profile.firstName[0] || ""}${profile.lastName[0] || ""}`.toUpperCase() : "MT";
-  
-  const isDoctorOwner = profile?.firstName === "Madhukar" && profile?.lastName === "Takpire";
-  const roleName = isDoctorOwner ? "Clinic Owner & Doctor" : profile ? (profile.role === "DOCTOR" ? "Doctor" : profile.role === "CLINIC_ADMIN" ? "Clinic Admin" : profile.role) : "Clinic Admin";
-  const displayName = (isDoctorOwner || profile?.role === "DOCTOR") ? `Dr. ${fullName}` : fullName;
+  const fullName = profile ? `${profile.firstName} ${profile.lastName}` : "Clinic Staff";
+  const initials = profile
+    ? `${profile.firstName[0] || ""}${profile.lastName[0] || ""}`.toUpperCase() || "CS"
+    : "CS";
+
+  const roleLabels: Record<string, string> = {
+    SUPER_ADMIN: "Super Admin",
+    CLINIC_ADMIN: "Clinic Admin",
+    DOCTOR: "Doctor",
+    RECEPTIONIST: "Receptionist",
+    ACCOUNTANT: "Accountant",
+    PHARMACIST: "Pharmacist",
+    LAB_TECHNICIAN: "Lab Technician",
+  };
+  const roleName = profile ? roleLabels[profile.role] || profile.role : "Clinic User";
+  const displayName = profile?.role === "DOCTOR" ? `Dr. ${fullName}` : fullName;
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   return (
