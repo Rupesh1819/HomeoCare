@@ -18,7 +18,7 @@
 - TLS encryption in transit, private Storage bucket (`reports`) with signed URL access, RBAC (`lib/permissions.ts`), PostgreSQL Row Level Security (pending Migration 0002 approval), immutable `AuditLog`, input validation, and dependency security maintenance.
 
 ## 4. Sub-Processors
-- Infrastructure providers (Supabase PostgreSQL / Auth / Storage, hosting provider) are documented in [third-party-vendor-register.md](./third-party-vendor-register.md) (`TO BE VERIFIED` region/DPA status).
+- Infrastructure providers (Supabase PostgreSQL / Auth / Storage, Upstash Redis, hosting provider) are documented in [clinic-security-and-data-policies.md](./clinic-security-and-data-policies.md) (`TO BE VERIFIED` region/DPA status).
 
 ## 5. Breach Notification Cooperation & Data Return
 - Developer must notify the Clinic immediately upon becoming aware of any unauthorized access or personal data breach affecting the Clinic environment, preserving system logs to support Clinic's assessment and statutory reporting (DPBI & CERT-In 6-hour timelines where applicable).

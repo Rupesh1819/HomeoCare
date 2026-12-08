@@ -1,25 +1,29 @@
-# Final Testing & Security Audit Report — Bhagwati Clinic
+# Final Testing & Verification Report — Bhagwati Clinic
 
-## 1. Executive Summary & Readiness Assessment
-`bhagwati-clinic` (`v1.0.0`) completed a full code, schema, security, dependency, and build audit followed by **Phase 14 remediation** for Priority 1 (Critical/High security & auth) and Priority 2 (database transactions, validation, accounting, and single-clinic consistency) items.
+- **Current Branch:** `chore/major-dependency-upgrades` (branched from verified `feat/compliance-privacy-security` baseline `c3e10a3` / `tag: baseline-pre-major-upgrades`)
+- **Latest Verified Stack:** `Next.js 16.5.1`, `Prisma 6.19.3`, `Zod 4.6.7`, `Node.js`
+- **Testing Rules:** See [testing-strategy.md](./testing-strategy.md). Private raw audit notes remain excluded from Git via `.gitignore` (`docs/testing/security-audit.md`).
 
-- **Build & Type Safety:** **PASS** (`tsc --noEmit` and `next build` on `Next.js 15.5.29` passed with `0` errors across all 18 routes + middleware).
-- **Schema Integrity:** **PASS** (`npx prisma validate` passed cleanly).
-- **Critical Vulnerabilities:** **0 Critical remaining** after `npm audit fix` and code-level security remediation.
-- **Overall Clinical Readiness:** **Ready for supervised single-clinic pilot / staging verification** once:
-  1. Database migrations are pushed cleanly for `LabOrder.labTest` `onDelete: Restrict` (`npx prisma db push` or migration in maintenance window).
-  2. Supabase Auth and Storage bucket `reports` (plus `public-assets` for clinic logo uploads) are verified in your target environment.
-  3. Recommended follow-ups (automated Vitest/Playwright suite in isolated test DB, server action rate limiting, backup encryption/restore workflow, and scheduled major upgrades `next@16` / `prisma@7` / `zod@4`) are planned.
+---
 
-## 2. Deliverables Index (`docs/testing/`)
-- [testing-strategy.md](./testing-strategy.md)
-- [functional-test-cases.md](./functional-test-cases.md)
-- [api-test-report.md](./api-test-report.md)
-- [database-test-report.md](./database-test-report.md)
-- [performance-test-report.md](./performance-test-report.md)
-- [regression-test-report.md](./regression-test-report.md)
-- Private Security Report (`docs/testing/security-audit.md` — excluded from Git via `.gitignore`)
+## 1. Automated & Live Verification Summary
 
-## 3. Intentionally Deferred Scope
-- **WhatsApp Business Cloud API live sending & webhook metrics:** Deferred to **v2** (Demo Mode active when Meta tokens are absent).
-- **Automated Vitest / Playwright test execution:** Documented in `testing-strategy.md`; deferred until an isolated test DB/Supabase project is attached.
+| Suite / Check | Target | Status | Observed Evidence |
+|---|---|---|---|
+| **Prisma Schema Validation** (`npx prisma validate`) | Local `prisma/schema.prisma` | **PASS** | Valid schema (`LabOrder.labTest` `onDelete: Restrict`, 22 baseline models; compliance models queried safely via raw SQL behind `COMPLIANCE_DB_MIGRATED`). |
+| **TypeScript Strict Check** (`npm run typecheck`) | Codebase (`tsc --noEmit`) | **PASS** | `0` TypeScript errors across all Server Actions, middleware, utilities, and UI pages. |
+| **Unit, Compliance & Security Suite** (`npx tsx --test tests/*.test.ts`) | Mocked / unit | **PASS** | **14 / 14 passed**, `0` failed, `0` skipped (RBAC, feature flags, upload magic bytes & paths, Zod validation, atomic Lua Upstash rate limiter & prefix isolation, MFA policy, WhatsApp transport/consent guard, sanitized PDF metadata, CSP nonce builder, and public `/privacy-policy` route protection). |
+| **Production Build** (`npm run build`) | Next.js 16.5.1 (Turbopack) | **PASS** | Compiled all 22 App Router routes + Proxy/Middleware cleanly (`PUBLIC_PRIVACY_BUILD_EXIT=0`, non-blocking Next 16 deprecation notice for `middleware.ts` -> `proxy.ts`). |
+| **CSP Nonce & Route Auth HTTP Check** (`next start`) | Local built server | **PASS** | `GET /` -> `307 -> /login`; `GET /privacy` -> `307 -> /login`; `GET /privacy-policy` -> `200` (all `12/12` inline `<script>` tags matched rotating CSP `script-src 'self' 'nonce-...' 'strict-dynamic'`, `0` un-nonced scripts, `'unsafe-inline': false`). |
+| **Shared Upstash Dual-Prefix Lua** | `handy-fawn-249721.upstash.io` | **PASS** | Disjoint `clinic:rl:stg:...` & `clinic:rl:prod:...` keys verified with independent atomic Lua `EVAL` sequences `[true, true, false]`. |
+| **Staging E2E Security & MFA Suite** (`scripts/verify-staging.ts`, `verify_staging_deep.ts`, `verify_staging_0003.ts`) | Staging (`gcriclqpeouwhognduyy`) | **PASS** | Migrations `0000`–`0003` applied; `28/28` tables RLS enabled (`_prisma_migrations` locked, `internal_rls` helpers verified); all 8 staff/patient roles + Clinic B JWT RLS isolation; `reports` Storage isolation; 3 immutable triggers verified; real TOTP MFA (`aal1 -> aal2`); `anon` PostgREST & RPC blocked. |
+| **Production Pre-Migration Backup & Restore** | `mtfoprotmjalnufevkkq` -> Local PG 17 | **PASS** | ACL-protected `pg_dump` (`72,847` bytes) restored 100% into temporary isolated scratch DB (`EXIT_BKP_RESTORE=0`) + `public-assets` Storage checked (`EXIT_STOR_BKP=0`). |
+| **Production DB Post-Deploy Check** (`verify_prod_live_health.ts`, read-only) | Production (`mtfoprotmjalnufevkkq`) | **PASS** | Migrations `0000`–`0003` applied (`PROD_0003_DEPLOY_EXIT=0`, `PROD_HEALTH_0003_EXIT=0`); `28/28` `public` tables RLS enabled; `61` policies bound to `internal_rls.*`; `0` `anon` grants; `anon` PostgREST & RPC blocked; `3` triggers active; `97` rows preserved (`AuditLog` `35 -> 42`); `reports` (`10 MB`, private) & `public-assets` (`2 MB`) configured; **0 Advisor `ERROR`s and 0 DB function `WARN`s**. |
+| **Dependency Audit** (`npm audit` & `npm audit --omit=dev`) | `package-lock.json` | **4 High Remain** | Reduced from `7` -> `4` (resolved `zod`, `next`, `postcss`). Remaining `4` High (`prisma`, `@prisma/config`, `deepmerge-ts`, `effect`) are CLI/config tooling dependencies deferred with `prisma@^6.19.3` (`7.10.1` breaking adapter refactor documented in `docs/compliance/dependency-upgrade-plan.md`). |
+
+---
+
+## 2. Unverified / Pending Scope
+1. **Live Hosted App E2E Browser/API Tests:** Code on `chore/major-dependency-upgrades` is not yet merged to `main`, pushed to GitHub, or deployed to production hosting; live browser flows with real staff `/mfa-enroll` and `COMPLIANCE_DB_MIGRATED="true"` remain pending deployment.
+2. **Runtime Rollback Execution (`0003/rollback.sql`):** Validated statically (`60/60` policy bindings matched), not executed live against staging so staging stayed hardened.
+3. **Auth Dashboard Toggle:** Enable Leaked Password Protection in Supabase Auth dashboard for `mtfoprotmjalnufevkkq`.
