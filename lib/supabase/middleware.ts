@@ -2,6 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { buildCspHeader, generateCspNonce } from "@/lib/csp";
 import { isMfaStepUpRequired } from "@/lib/mfa-policy";
+import { isPublicAppRoute } from "@/lib/public-routes";
 
 export async function updateSession(request: NextRequest) {
   const nonce = generateCspNonce();
@@ -35,10 +36,7 @@ export async function updateSession(request: NextRequest) {
     supabaseAnonKey.includes("your-anon-key")
   ) {
     if (process.env.NODE_ENV === "production") {
-      const isAuthRoute =
-        request.nextUrl.pathname.startsWith("/login") ||
-        request.nextUrl.pathname.startsWith("/auth");
-      if (!isAuthRoute) {
+      if (!isPublicAppRoute(request.nextUrl.pathname)) {
         const url = request.nextUrl.clone();
         url.pathname = "/login";
         return applyCsp(NextResponse.redirect(url));
@@ -75,19 +73,17 @@ export async function updateSession(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  // If user is not logged in and trying to access dashboard/admin routes, redirect to login
-  const isAuthRoute =
-    request.nextUrl.pathname.startsWith("/login") ||
-    request.nextUrl.pathname.startsWith("/auth");
+  // Allow public auth routes & the public Patient Privacy Policy page without sign-in
+  const isPublicRoute = isPublicAppRoute(request.nextUrl.pathname);
 
-  if (!user && !isAuthRoute) {
+  if (!user && !isPublicRoute) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     return applyCsp(NextResponse.redirect(url));
   }
 
   // Enforce MFA step-up (AAL2) across all routes when user has a verified TOTP factor
-  if (user && !isAuthRoute) {
+  if (user && !isPublicRoute) {
     try {
       const { data: aalData, error: aalError } =
         await supabase.auth.mfa.getAuthenticatorAssuranceLevel();

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Activity,
@@ -275,7 +276,10 @@ export default function LoginPage() {
             <a href="mailto:support@bhagavaticlinic.in">Contact IT support</a>
           </div>
           <div className="security-note">
-            <ShieldCheck size={16} /> Encrypted healthcare workspace
+            <ShieldCheck size={16} /> Encrypted healthcare workspace ·{" "}
+            <Link href="/privacy-policy" style={{ textDecoration: "underline", color: "inherit" }}>
+              Patient Privacy &amp; DPDP Notice
+            </Link>
           </div>
         </form>
       </section>

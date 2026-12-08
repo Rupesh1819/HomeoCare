@@ -36,6 +36,7 @@ import {
 } from "../lib/pdf-metadata";
 import { sendWhatsAppMessage } from "../lib/whatsapp/send";
 import { buildCspHeader, generateCspNonce } from "../lib/csp";
+import { isPublicAppRoute, PENDING_CLINIC_PLACEHOLDER } from "../lib/public-routes";
 
 test("RBAC: PATIENT role has zero staff permissions", () => {
   const perms = Object.values(ROLE_PERMISSIONS).flat() as Permission[];
@@ -546,4 +547,17 @@ test("CSP nonce pipeline generates unique nonces and omits unsafe-inline from sc
 
   const devPolicy = buildCspHeader(n1, false);
   assert.ok(devPolicy.includes("'unsafe-eval'"));
+});
+
+test("Public privacy route is unauthenticated while internal governance & patient routes remain protected", () => {
+  assert.equal(isPublicAppRoute("/privacy-policy"), true);
+  assert.equal(isPublicAppRoute("/login"), true);
+  assert.equal(isPublicAppRoute("/auth/callback"), true);
+
+  assert.equal(isPublicAppRoute("/privacy"), false);
+  assert.equal(isPublicAppRoute("/mfa-enroll"), false);
+  assert.equal(isPublicAppRoute("/patients"), false);
+  assert.equal(isPublicAppRoute("/settings"), false);
+  assert.equal(isPublicAppRoute("/"), false);
+  assert.equal(PENDING_CLINIC_PLACEHOLDER, "PENDING CLINIC INPUT");
 });

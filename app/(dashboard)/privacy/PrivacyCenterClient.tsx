@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, FileCheck2, ShieldAlert, ShieldCheck, UserCheck } from "lucide-react";
+import Link from "next/link";
+import { AlertTriangle, ExternalLink, FileCheck2, ShieldAlert, ShieldCheck, UserCheck } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel } from "@/components/ui/Panel";
@@ -114,6 +115,11 @@ export function PrivacyCenterClient({
             <p style={{ fontSize: "0.82rem", color: "var(--muted)", marginTop: "8px" }}>
               Update these fields under Settings -&gt; Clinic Profile after clinic owner &amp; legal approval.
             </p>
+            <div style={{ marginTop: "10px" }}>
+              <Link href="/privacy-policy" className="button button-secondary button-sm">
+                <ExternalLink size={14} /> View Public Privacy Policy Page
+              </Link>
+            </div>
           </Panel>
 
           <Panel>
