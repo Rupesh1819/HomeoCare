@@ -1,24 +1,5 @@
-const isProd = process.env.NODE_ENV === "production";
-
-// 'unsafe-eval' is permitted only in development for React/Next HMR source maps.
-// 'unsafe-inline' on script-src/style-src remains until a middleware nonce pipeline is added
-// to all Next.js inline hydration scripts and inline SVG/pdfmake styles.
-const scriptSrc = isProd
-  ? "script-src 'self' 'unsafe-inline'"
-  : "script-src 'self' 'unsafe-inline' 'unsafe-eval'";
-
-const cspHeader = [
-  "default-src 'self'",
-  scriptSrc,
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-  "font-src 'self' https://fonts.gstatic.com data:",
-  "img-src 'self' data: blob: https://*.supabase.co",
-  "connect-src 'self' https://*.supabase.co wss://*.supabase.co",
-  "frame-ancestors 'none'",
-  "object-src 'none'",
-  "base-uri 'self'",
-  "form-action 'self'",
-].join("; ");
+// Per-request Content-Security-Policy with dynamic cryptographic script nonces
+// is injected in lib/supabase/middleware.ts (removing `'unsafe-inline'` from `script-src`).
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
@@ -34,7 +15,6 @@ const nextConfig = {
       {
         source: "/:path*",
         headers: [
-          { key: "Content-Security-Policy", value: cspHeader },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "X-Frame-Options", value: "DENY" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },

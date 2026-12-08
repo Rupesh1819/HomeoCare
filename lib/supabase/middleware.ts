@@ -1,11 +1,28 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { buildCspHeader, generateCspNonce } from "@/lib/csp";
 import { isMfaStepUpRequired } from "@/lib/mfa-policy";
 
 export async function updateSession(request: NextRequest) {
-  let supabaseResponse = NextResponse.next({
-    request,
-  });
+  const nonce = generateCspNonce();
+  const cspHeader = buildCspHeader(nonce, process.env.NODE_ENV === "production");
+
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-nonce", nonce);
+  requestHeaders.set("Content-Security-Policy", cspHeader);
+
+  const applyCsp = (response: NextResponse) => {
+    response.headers.set("Content-Security-Policy", cspHeader);
+    return response;
+  };
+
+  let supabaseResponse = applyCsp(
+    NextResponse.next({
+      request: {
+        headers: requestHeaders,
+      },
+    })
+  );
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -24,7 +41,7 @@ export async function updateSession(request: NextRequest) {
       if (!isAuthRoute) {
         const url = request.nextUrl.clone();
         url.pathname = "/login";
-        return NextResponse.redirect(url);
+        return applyCsp(NextResponse.redirect(url));
       }
     }
     return supabaseResponse;
@@ -39,9 +56,13 @@ export async function updateSession(request: NextRequest) {
         cookiesToSet.forEach(({ name, value }) =>
           request.cookies.set(name, value)
         );
-        supabaseResponse = NextResponse.next({
-          request,
-        });
+        supabaseResponse = applyCsp(
+          NextResponse.next({
+            request: {
+              headers: requestHeaders,
+            },
+          })
+        );
         cookiesToSet.forEach(({ name, value, options }) =>
           supabaseResponse.cookies.set(name, value, options)
         );
@@ -62,7 +83,7 @@ export async function updateSession(request: NextRequest) {
   if (!user && !isAuthRoute) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
-    return NextResponse.redirect(url);
+    return applyCsp(NextResponse.redirect(url));
   }
 
   // Enforce MFA step-up (AAL2) across all routes when user has a verified TOTP factor
@@ -78,13 +99,13 @@ export async function updateSession(request: NextRequest) {
         const url = request.nextUrl.clone();
         url.pathname = "/login";
         url.searchParams.set("mfa", "required");
-        return NextResponse.redirect(url);
+        return applyCsp(NextResponse.redirect(url));
       }
     } catch {
       const url = request.nextUrl.clone();
       url.pathname = "/login";
       url.searchParams.set("mfa", "required");
-      return NextResponse.redirect(url);
+      return applyCsp(NextResponse.redirect(url));
     }
   }
 

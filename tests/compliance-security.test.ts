@@ -35,6 +35,7 @@ import {
   sanitizeClinicDocumentMeta,
 } from "../lib/pdf-metadata";
 import { sendWhatsAppMessage } from "../lib/whatsapp/send";
+import { buildCspHeader, generateCspNonce } from "../lib/csp";
 
 test("RBAC: PATIENT role has zero staff permissions", () => {
   const perms = Object.values(ROLE_PERMISSIONS).flat() as Permission[];
@@ -523,4 +524,26 @@ test("Document metadata sanitization never falls back to hardcoded clinic or doc
   assert.equal(configured.clinicName, "Verified Clinic");
   assert.equal(configured.doctorReg, "MCIM-99999");
   assert.deepEqual(configured.doctorDegrees, ["B.H.M.S."]);
+});
+
+test("CSP nonce pipeline generates unique nonces and omits unsafe-inline from script-src", () => {
+  const n1 = generateCspNonce();
+  const n2 = generateCspNonce();
+  assert.ok(n1.length >= 16);
+  assert.notEqual(n1, n2);
+
+  const prodPolicy = buildCspHeader(n1, true);
+  const scriptDirective = prodPolicy
+    .split(";")
+    .map((s) => s.trim())
+    .find((s) => s.startsWith("script-src"));
+
+  assert.ok(scriptDirective, "Production CSP must define script-src");
+  assert.ok(scriptDirective.includes(`'nonce-${n1}'`));
+  assert.ok(scriptDirective.includes("'strict-dynamic'"));
+  assert.equal(scriptDirective.includes("'unsafe-inline'"), false);
+  assert.equal(scriptDirective.includes("'unsafe-eval'"), false);
+
+  const devPolicy = buildCspHeader(n1, false);
+  assert.ok(devPolicy.includes("'unsafe-eval'"));
 });
