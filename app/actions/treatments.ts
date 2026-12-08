@@ -30,8 +30,14 @@ export async function getDefaultConsultationFee(): Promise<number> {
 }
 
 export async function getTreatments() {
-  await requirePermission("clinical:read");
+  const currentUser = await requirePermission("clinical:read");
   const treatments = await prisma.treatment.findMany({
+    where: {
+      patient: {
+        clinicId: currentUser.clinicId,
+        isArchived: false,
+      },
+    },
     include: {
       patient: true,
       doctor: true,
@@ -414,10 +420,13 @@ export async function createTreatment(data: {
 }
 
 export async function getActiveTreatmentCount() {
-  await requirePermission("dashboard:view");
+  const currentUser = await requirePermission("dashboard:view");
   const thirtyDaysAgo = new Date();
   thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
   return prisma.treatment.count({
-    where: { consultationDate: { gte: thirtyDaysAgo } },
+    where: {
+      consultationDate: { gte: thirtyDaysAgo },
+      patient: { clinicId: currentUser.clinicId, isArchived: false },
+    },
   });
 }

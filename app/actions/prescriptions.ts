@@ -8,8 +8,14 @@ import { logAudit } from "@/lib/audit";
 import { createNotification } from "./notifications";
 
 export async function getPrescriptions() {
-  await requirePermission("prescription:read");
+  const currentUser = await requirePermission("prescription:read");
   const prescriptions = await prisma.prescription.findMany({
+    where: {
+      patient: {
+        clinicId: currentUser.clinicId,
+        isArchived: false,
+      },
+    },
     include: {
       patient: true,
       doctor: { include: { doctor: true } },

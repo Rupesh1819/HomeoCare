@@ -317,18 +317,33 @@ export async function getPatientCount() {
 }
 
 export async function deletePatient(dbId: string) {
-  await requirePermission("patient:archive");
+  const currentUser = await requirePermission("patient:archive");
+  const existing = await prisma.patient.findFirst({
+    where: { id: dbId, clinicId: currentUser.clinicId },
+    select: { id: true, firstName: true, lastName: true, patientNumber: true },
+  });
+  if (!existing) {
+    throw new Error("Patient not found.");
+  }
+
   const patient = await prisma.patient.update({
-    where: { id: dbId },
+    where: { id: existing.id },
     data: { isArchived: true },
   });
 
   await logAudit("PATIENT_DELETED", "Patient", patient.id, {
     name: `${patient.firstName} ${patient.lastName}`,
     patientNumber: patient.patientNumber,
+    archived: true,
   });
 
   revalidatePath("/patients");
+  revalidatePath("/treatments");
+  revalidatePath("/prescriptions");
+  revalidatePath("/appointments");
+  revalidatePath("/follow-ups");
+  revalidatePath("/lab-dashboard");
+  revalidatePath("/reports");
   revalidatePath("/");
   return { success: true };
 }

@@ -6,8 +6,14 @@ import { requirePermission } from "@/lib/permissions";
 import { logAudit } from "@/lib/audit";
 
 export async function getFollowUps() {
-  await requirePermission("followup:read");
+  const currentUser = await requirePermission("followup:read");
   const followUps = await prisma.followUp.findMany({
+    where: {
+      patient: {
+        clinicId: currentUser.clinicId,
+        isArchived: false,
+      },
+    },
     include: { patient: true },
     orderBy: { dueAt: "asc" },
     take: 100,
@@ -56,7 +62,7 @@ export async function getFollowUps() {
 }
 
 export async function getFollowUpCounts() {
-  await requirePermission("followup:read");
+  const currentUser = await requirePermission("followup:read");
   const now = new Date();
   now.setHours(0, 0, 0, 0);
   const endOfToday = new Date(now);
@@ -66,12 +72,16 @@ export async function getFollowUpCounts() {
   const endOfTomorrow = new Date(tomorrow);
   endOfTomorrow.setHours(23, 59, 59, 999);
 
+  const activePatientFilter = {
+    patient: { clinicId: currentUser.clinicId, isArchived: false },
+  };
+
   const [overdue, dueToday, dueTomorrow, completed, total] = await Promise.all([
-    prisma.followUp.count({ where: { dueAt: { lt: now }, status: { notIn: ["COMPLETED", "CANCELLED"] } } }),
-    prisma.followUp.count({ where: { dueAt: { gte: now, lte: endOfToday }, status: { notIn: ["COMPLETED", "CANCELLED"] } } }),
-    prisma.followUp.count({ where: { dueAt: { gte: tomorrow, lte: endOfTomorrow }, status: { notIn: ["COMPLETED", "CANCELLED"] } } }),
-    prisma.followUp.count({ where: { status: "COMPLETED" } }),
-    prisma.followUp.count(),
+    prisma.followUp.count({ where: { ...activePatientFilter, dueAt: { lt: now }, status: { notIn: ["COMPLETED", "CANCELLED"] } } }),
+    prisma.followUp.count({ where: { ...activePatientFilter, dueAt: { gte: now, lte: endOfToday }, status: { notIn: ["COMPLETED", "CANCELLED"] } } }),
+    prisma.followUp.count({ where: { ...activePatientFilter, dueAt: { gte: tomorrow, lte: endOfTomorrow }, status: { notIn: ["COMPLETED", "CANCELLED"] } } }),
+    prisma.followUp.count({ where: { ...activePatientFilter, status: "COMPLETED" } }),
+    prisma.followUp.count({ where: activePatientFilter }),
   ]);
 
   const completionRate = total > 0 ? ((completed / total) * 100).toFixed(1) : "0";

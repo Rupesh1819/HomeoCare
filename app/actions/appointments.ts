@@ -68,16 +68,20 @@ export async function getDoctorsForScheduling() {
 }
 
 export async function getAppointmentInsights() {
-  await requirePermission("appointment:read");
+  const currentUser = await requirePermission("appointment:read");
+  const baseWhere = {
+    branch: { clinicId: currentUser.clinicId },
+    patient: { isArchived: false },
+  };
   const [completed, cancelled, noShow, scheduledOrConfirmed, waiting] =
     await Promise.all([
-      prisma.appointment.count({ where: { status: "COMPLETED" } }),
-      prisma.appointment.count({ where: { status: "CANCELLED" } }),
-      prisma.appointment.count({ where: { status: "NO_SHOW" } }),
+      prisma.appointment.count({ where: { ...baseWhere, status: "COMPLETED" } }),
+      prisma.appointment.count({ where: { ...baseWhere, status: "CANCELLED" } }),
+      prisma.appointment.count({ where: { ...baseWhere, status: "NO_SHOW" } }),
       prisma.appointment.count({
-        where: { status: { in: ["SCHEDULED", "CONFIRMED"] } },
+        where: { ...baseWhere, status: { in: ["SCHEDULED", "CONFIRMED"] } },
       }),
-      prisma.appointment.count({ where: { status: "WAITING" } }),
+      prisma.appointment.count({ where: { ...baseWhere, status: "WAITING" } }),
     ]);
 
   const concluded = completed + cancelled + noShow;
@@ -97,7 +101,7 @@ export async function getAppointmentInsights() {
 export async function getAppointments(
   input?: Date | GetAppointmentsOptions
 ) {
-  await requirePermission("appointment:read");
+  const currentUser = await requirePermission("appointment:read");
 
   let baseDate = new Date();
   let view: AppointmentViewMode = "day";
@@ -144,6 +148,8 @@ export async function getAppointments(
   const appointments = await prisma.appointment.findMany({
     where: {
       scheduledAt: { gte: rangeStart, lte: rangeEnd },
+      branch: { clinicId: currentUser.clinicId },
+      patient: { isArchived: false },
       ...(doctorId ? { doctorId } : {}),
     },
     include: {
@@ -437,14 +443,18 @@ export async function rescheduleAppointment(
 }
 
 export async function getTodayAppointmentCount() {
-  await requirePermission("dashboard:view");
+  const currentUser = await requirePermission("dashboard:view");
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const tomorrow = new Date(today);
   tomorrow.setDate(tomorrow.getDate() + 1);
 
   return prisma.appointment.count({
-    where: { scheduledAt: { gte: today, lt: tomorrow } },
+    where: {
+      scheduledAt: { gte: today, lt: tomorrow },
+      branch: { clinicId: currentUser.clinicId },
+      patient: { isArchived: false },
+    },
   });
 }
 
