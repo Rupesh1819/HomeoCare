@@ -67,8 +67,15 @@ test("RBAC: Least privilege per clinical & operational staff role", () => {
   assert.equal(hasPermission("ACCOUNTANT", "staff:manage"), false);
 
   assert.equal(hasPermission("DOCTOR", "clinical:amend"), true);
+  assert.equal(hasPermission("DOCTOR", "prescription:delete"), true);
+  assert.equal(hasPermission("DOCTOR", "appointment:delete"), true);
   assert.equal(hasPermission("DOCTOR", "staff:manage"), false);
   assert.equal(hasPermission("DOCTOR", "audit:read"), false);
+
+  assert.equal(hasPermission("RECEPTIONIST", "appointment:delete"), true);
+  assert.equal(hasPermission("RECEPTIONIST", "prescription:delete"), false);
+  assert.equal(hasPermission("PHARMACIST", "prescription:delete"), false);
+  assert.equal(hasPermission("ACCOUNTANT", "appointment:delete"), false);
 });
 
 test("Feature flags keep Video, AI, Online Payments & un-migrated schema gated", () => {

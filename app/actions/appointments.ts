@@ -447,3 +447,63 @@ export async function getTodayAppointmentCount() {
     where: { scheduledAt: { gte: today, lt: tomorrow } },
   });
 }
+
+export async function deleteAppointment(appointmentDbId: string) {
+  const currentUser = await requirePermission("appointment:delete");
+  const cleanId = (appointmentDbId || "").trim();
+  if (!cleanId) {
+    throw new Error("Invalid appointment ID.");
+  }
+
+  const existing = await prisma.appointment.findFirst({
+    where: {
+      id: cleanId,
+      branch: { clinicId: currentUser.clinicId },
+    },
+    include: {
+      patient: { select: { id: true, patientNumber: true } },
+      treatment: { select: { id: true } },
+      labOrders: { select: { id: true } },
+      followUp: { select: { id: true } },
+    },
+  });
+
+  if (!existing) {
+    throw new Error("Appointment not found.");
+  }
+
+  if (existing.status === "COMPLETED") {
+    throw new Error(
+      "Completed appointments cannot be deleted to preserve clinical visit history."
+    );
+  }
+
+  if (existing.treatment || existing.labOrders.length > 0) {
+    throw new Error(
+      "Cannot delete an appointment linked to recorded consultations or lab orders."
+    );
+  }
+
+  await prisma.$transaction(async (tx) => {
+    if (existing.followUp) {
+      await tx.followUp.updateMany({
+        where: { appointmentId: existing.id },
+        data: { appointmentId: null },
+      });
+    }
+    await tx.appointment.delete({
+      where: { id: existing.id },
+    });
+  });
+
+  await logAudit("APPOINTMENT_DELETED", "Appointment", existing.id, {
+    appointmentNumber: existing.appointmentNumber,
+    patientId: existing.patient.id,
+    status: existing.status,
+    scheduledAt: existing.scheduledAt.toISOString(),
+  });
+
+  revalidatePath("/appointments");
+  revalidatePath(`/patients/${existing.patient.patientNumber}`);
+  revalidatePath("/");
+}

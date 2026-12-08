@@ -6,7 +6,7 @@ import { useAppStore } from "@/lib/store";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel } from "@/components/ui/Panel";
 import { PrescriptionPaper } from "@/components/prescriptions/PrescriptionPaper";
-import { createPrescription } from "@/app/actions/prescriptions";
+import { createPrescription, deletePrescription } from "@/app/actions/prescriptions";
 import { getLabTests, seedDefaultLabTests } from "@/app/actions/lab";
 import { useRouter } from "next/navigation";
 import { downloadElementAsPDF, downloadPrescriptionPDF } from "@/lib/pdf";
@@ -85,6 +85,7 @@ export function PrescriptionEditor({
   currentDoctor,
   initialLabTests = [],
   defaultConsultationFee = 500,
+  canDelete = false,
 }: {
   patients: Patient[];
   prescriptions?: SavedPrescription[];
@@ -92,6 +93,7 @@ export function PrescriptionEditor({
   currentDoctor?: CurrentDoctorInfo;
   initialLabTests?: LabTestOption[];
   defaultConsultationFee?: number;
+  canDelete?: boolean;
 }) {
   const { notify } = useAppStore();
   const router = useRouter();
@@ -99,6 +101,8 @@ export function PrescriptionEditor({
   const historyPaperRef = useRef<HTMLElement | null>(null);
   const [historyPdfTarget, setHistoryPdfTarget] = useState<SavedPrescription | null>(null);
   const [downloadingHistoryId, setDownloadingHistoryId] = useState<string | null>(null);
+  const [deletingRxId, setDeletingRxId] = useState<string | null>(null);
+  const [savedPrescriptions, setSavedPrescriptions] = useState<SavedPrescription[]>(prescriptions);
   const [activeView, setActiveView] = useState<"editor" | "history">("editor");
   const [historySearch, setHistorySearch] = useState("");
   const [selectedPatientId, setSelectedPatientId] = useState("");
@@ -135,6 +139,31 @@ export function PrescriptionEditor({
   const [labTestNotes, setLabTestNotes] = useState("");
 
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setSavedPrescriptions(prescriptions);
+  }, [prescriptions]);
+
+  const handleDeletePrescription = async (rx: SavedPrescription) => {
+    if (
+      !window.confirm(
+        `Delete prescription ${rx.prescriptionNo} for ${rx.patientName}? This action is logged in the audit trail.`
+      )
+    ) {
+      return;
+    }
+    setDeletingRxId(rx.id);
+    try {
+      await deletePrescription(rx.id);
+      setSavedPrescriptions((prev) => prev.filter((p) => p.id !== rx.id));
+      notify(`Prescription ${rx.prescriptionNo} deleted.`);
+      router.refresh();
+    } catch (err: any) {
+      notify(err?.message || "Failed to delete prescription.");
+    } finally {
+      setDeletingRxId(null);
+    }
+  };
 
   const refreshLabTests = async () => {
     try {
@@ -373,7 +402,7 @@ export function PrescriptionEditor({
     window.print();
   };
 
-  const filteredHistory = prescriptions.filter((rx) =>
+  const filteredHistory = savedPrescriptions.filter((rx) =>
     `${rx.prescriptionNo} ${rx.patientName} ${rx.patientNumber} ${rx.diagnosis}`
       .toLowerCase()
       .includes(historySearch.toLowerCase())
@@ -392,7 +421,7 @@ export function PrescriptionEditor({
             >
               <History size={16} />{" "}
               {activeView === "editor"
-                ? `History (${prescriptions.length})`
+                ? `History (${savedPrescriptions.length})`
                 : "New Prescription"}
             </button>
             {activeView === "editor" && (
@@ -464,17 +493,32 @@ export function PrescriptionEditor({
                         )}
                       </td>
                       <td style={{ textAlign: "right" }}>
-                        <button
-                          className="button button-secondary button-sm"
-                          disabled={downloadingHistoryId === rx.id}
-                          onClick={() => {
-                            setDownloadingHistoryId(rx.id);
-                            setHistoryPdfTarget(rx);
-                          }}
-                        >
-                          <Download size={14} />{" "}
-                          {downloadingHistoryId === rx.id ? "Generating..." : "PDF"}
-                        </button>
+                        <div style={{ display: "inline-flex", gap: "6px", justifyContent: "flex-end" }}>
+                          <button
+                            className="button button-secondary button-sm"
+                            disabled={downloadingHistoryId === rx.id}
+                            onClick={() => {
+                              setDownloadingHistoryId(rx.id);
+                              setHistoryPdfTarget(rx);
+                            }}
+                          >
+                            <Download size={14} />{" "}
+                            {downloadingHistoryId === rx.id ? "Generating..." : "PDF"}
+                          </button>
+                          {canDelete && (
+                            <button
+                              type="button"
+                              className="button button-secondary button-sm"
+                              style={{ color: "#b91c1c", borderColor: "#fecaca" }}
+                              disabled={deletingRxId === rx.id}
+                              onClick={() => handleDeletePrescription(rx)}
+                              title={`Delete ${rx.prescriptionNo}`}
+                            >
+                              <Trash size={14} />{" "}
+                              {deletingRxId === rx.id ? "Deleting..." : "Delete"}
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}

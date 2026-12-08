@@ -10,6 +10,7 @@ export type Permission =
   | "patient:archive"
   | "appointment:read"
   | "appointment:write"
+  | "appointment:delete"
   | "vitals:read"
   | "vitals:write"
   | "clinical:read"
@@ -18,6 +19,7 @@ export type Permission =
   | "prescription:read"
   | "prescription:write"
   | "prescription:amend"
+  | "prescription:delete"
   | "lab:catalog"
   | "lab:order_read"
   | "lab:order_write"
@@ -51,6 +53,7 @@ const ALL_STAFF_PERMISSIONS: Permission[] = [
   "patient:archive",
   "appointment:read",
   "appointment:write",
+  "appointment:delete",
   "vitals:read",
   "vitals:write",
   "clinical:read",
@@ -59,6 +62,7 @@ const ALL_STAFF_PERMISSIONS: Permission[] = [
   "prescription:read",
   "prescription:write",
   "prescription:amend",
+  "prescription:delete",
   "lab:catalog",
   "lab:order_read",
   "lab:order_write",
@@ -96,6 +100,7 @@ export const ROLE_PERMISSIONS: Record<StaffRole, Permission[]> = {
     "patient:archive",
     "appointment:read",
     "appointment:write",
+    "appointment:delete",
     "vitals:read",
     "vitals:write",
     "clinical:read",
@@ -104,6 +109,7 @@ export const ROLE_PERMISSIONS: Record<StaffRole, Permission[]> = {
     "prescription:read",
     "prescription:write",
     "prescription:amend",
+    "prescription:delete",
     "lab:catalog",
     "lab:order_read",
     "lab:order_write",
@@ -128,6 +134,7 @@ export const ROLE_PERMISSIONS: Record<StaffRole, Permission[]> = {
     "patient:write",
     "appointment:read",
     "appointment:write",
+    "appointment:delete",
     "vitals:read",
     "vitals:write",
     "prescription:read",

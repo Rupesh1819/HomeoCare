@@ -5,6 +5,7 @@ import { getLabTests } from "@/app/actions/lab";
 import { getDefaultConsultationFee } from "@/app/actions/treatments";
 import { PrescriptionEditor } from "./PrescriptionEditor";
 import { requirePageRole } from "@/lib/auth";
+import { hasPermission } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 
 export default async function PrescriptionsPage() {
@@ -43,6 +44,7 @@ export default async function PrescriptionsPage() {
       currentDoctor={currentDoctor}
       initialLabTests={labTests.filter((t) => t.active)}
       defaultConsultationFee={defaultConsultationFee}
+      canDelete={hasPermission(currentUser.role, "prescription:delete")}
     />
   );
 }

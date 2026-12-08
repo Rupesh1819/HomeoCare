@@ -52,10 +52,10 @@ export async function getPrescriptions() {
     instructions: rx.instructions || "",
     followUpDate: rx.followUpDate
       ? rx.followUpDate.toLocaleDateString("en-IN", {
-          day: "2-digit",
-          month: "short",
-          year: "numeric",
-        })
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      })
       : "",
     items: rx.items.map((item) => ({
       medicine: item.medicine,
@@ -103,9 +103,9 @@ export async function createPrescription(data: {
   let doctorUser =
     currentUser.role === "DOCTOR"
       ? await prisma.user.findUnique({
-          where: { id: currentUser.id },
-          include: { doctor: true },
-        })
+        where: { id: currentUser.id },
+        include: { doctor: true },
+      })
       : null;
 
   if (!doctorUser) {
@@ -275,4 +275,65 @@ export async function createPrescription(data: {
   revalidatePath("/");
 
   return { id: prescription.id, prescriptionNo: prescription.prescriptionNo };
+}
+
+export async function deletePrescription(prescriptionDbId: string) {
+  const currentUser = await requirePermission("prescription:delete");
+  const cleanId = (prescriptionDbId || "").trim();
+  if (!cleanId) {
+    throw new Error("Invalid prescription ID.");
+  }
+
+  const existing = await prisma.prescription.findFirst({
+    where: {
+      id: cleanId,
+      patient: { clinicId: currentUser.clinicId },
+    },
+    include: {
+      patient: { select: { id: true, patientNumber: true } },
+      items: { select: { id: true } },
+      labOrders: { select: { id: true, status: true } },
+    },
+  });
+
+  if (!existing) {
+    throw new Error("Prescription not found.");
+  }
+
+  const activeLabOrder = existing.labOrders.find(
+    (lo) => lo.status === "COMPLETED" || lo.status === "IN_PROGRESS"
+  );
+  if (activeLabOrder) {
+    throw new Error(
+      "Cannot delete a prescription with in-progress or completed lab orders."
+    );
+  }
+
+  await prisma.$transaction(async (tx) => {
+    if (existing.labOrders.length > 0) {
+      await tx.labOrder.updateMany({
+        where: { prescriptionId: existing.id },
+        data: { prescriptionId: null },
+      });
+    }
+    await tx.prescriptionItem.deleteMany({
+      where: { prescriptionId: existing.id },
+    });
+    await tx.prescription.delete({
+      where: { id: existing.id },
+    });
+  });
+
+  await logAudit("PRESCRIPTION_DELETED", "Prescription", existing.id, {
+    prescriptionNo: existing.prescriptionNo,
+    patientId: existing.patient.id,
+    itemCount: existing.items.length,
+    unlinkedPendingLabOrders: existing.labOrders.length,
+  });
+
+  revalidatePath("/prescriptions");
+  revalidatePath("/lab-dashboard");
+  revalidatePath("/treatments");
+  revalidatePath(`/patients/${existing.patient.patientNumber}`);
+  revalidatePath("/");
 }

@@ -10,6 +10,7 @@ import {
   Loader2,
   Plus,
   Stethoscope,
+  Trash2,
   UserCheck,
   Video,
   XCircle,
@@ -21,6 +22,7 @@ import { StatusBadge } from "@/components/ui/StatusBadge";
 import { Modal } from "@/components/ui/Modal";
 import {
   createAppointment,
+  deleteAppointment,
   getAppointments,
   rescheduleAppointment,
   updateAppointmentStatus,
@@ -119,6 +121,7 @@ export function AppointmentSchedule({
   const [reschedulingAppt, setReschedulingAppt] = useState<AppointmentData | null>(
     null
   );
+  const [deletingDbId, setDeletingDbId] = useState<string | null>(null);
 
   const loadSchedule = (
     nextDateIso: string,
@@ -175,6 +178,27 @@ export function AppointmentSchedule({
       router.refresh();
     } catch (err: any) {
       notify(err?.message || "Failed to update appointment.");
+    }
+  };
+
+  const handleDeleteAppointment = async (appointment: AppointmentData) => {
+    if (
+      !window.confirm(
+        `Delete appointment ${appointment.id} for ${appointment.patient} (${appointment.time})? This action is logged in the audit trail.`
+      )
+    ) {
+      return;
+    }
+    setDeletingDbId(appointment.dbId);
+    try {
+      await deleteAppointment(appointment.dbId);
+      setAppointments((prev) => prev.filter((a) => a.dbId !== appointment.dbId));
+      notify(`Appointment ${appointment.id} deleted.`);
+      router.refresh();
+    } catch (err: any) {
+      notify(err?.message || "Failed to delete appointment.");
+    } finally {
+      setDeletingDbId(null);
     }
   };
 
@@ -466,6 +490,24 @@ export function AppointmentSchedule({
                   </button>
                 </>
               )}
+              <button
+                type="button"
+                className="button button-small button-secondary"
+                style={{ color: "#b91c1c", borderColor: "#fecaca" }}
+                disabled={
+                  deletingDbId === appointment.dbId ||
+                  appointment.status === "Completed"
+                }
+                title={
+                  appointment.status === "Completed"
+                    ? "Completed appointments cannot be deleted"
+                    : `Delete ${appointment.id}`
+                }
+                onClick={() => handleDeleteAppointment(appointment)}
+              >
+                <Trash2 size={14} />{" "}
+                {deletingDbId === appointment.dbId ? "Deleting..." : "Delete"}
+              </button>
             </div>
           </div>
         ))}
