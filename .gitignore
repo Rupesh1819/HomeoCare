@@ -9,6 +9,7 @@ node_modules/
 # Next.js Build Output
 # ========================
 .next/
+.next-*/
 out/
 dist/
 build/
@@ -17,12 +18,31 @@ build/
 # Environment Variables (SENSITIVE)
 # ========================
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
-.env.staging
-# NOTE: .env.example is intentionally NOT ignored — it's safe and helps new devs
+.env.*
+!.env.example
+!.env.staging.example
+
+# ========================
+# Database Backups, Keys & Sensitive Artifacts
+# ========================
+*.dump
+*.bak
+*.sqlite
+*.sqlite3
+*.db
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+backups/
+pg_dump*
+/*.sql
+
+# ========================
+# AI / IDE Agent Auto-Generated Files
+# ========================
+AGENTS.md
 
 # ========================
 # Prisma
@@ -34,6 +54,9 @@ prisma/migrations/migration_lock.toml
 # ========================
 coverage/
 .nyc_output/
+playwright-report/
+test-results/
+.playwright-mcp/
 docs/testing/security-audit.md
 
 # ========================
