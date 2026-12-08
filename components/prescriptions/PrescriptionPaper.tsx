@@ -69,6 +69,9 @@ export const PrescriptionPaper = forwardRef<HTMLElement, PrescriptionPaperProps>
     ref
   ) {
     const resolvedClinic = clinicName?.trim() || "Clinic Name (PENDING CLINIC INPUT)";
+    const displayClinicHeading = /bhagaw?ati/i.test(resolvedClinic)
+      ? "भगवती क्लिनिक"
+      : resolvedClinic;
     const resolvedBranch = branchName?.trim();
     const resolvedDoctor = doctorName?.trim() || "Registered Practitioner (PENDING CLINIC INPUT)";
     const resolvedReg = doctorRegNo?.trim() || "PENDING CLINIC INPUT";
@@ -88,33 +91,49 @@ export const PrescriptionPaper = forwardRef<HTMLElement, PrescriptionPaperProps>
               <div>
                 <h2
                   style={{
-                    fontSize: "1.35rem",
+                    fontSize: "1.4rem",
                     fontWeight: 800,
                     margin: 0,
                     color: "#1e293b",
                   }}
                 >
-                  {resolvedClinic}
+                  {displayClinicHeading}
                 </h2>
                 <p
                   style={{
                     margin: 0,
-                    fontSize: "0.78rem",
+                    fontSize: "0.8rem",
                     color: "#64748b",
                     fontWeight: 600,
                   }}
                 >
-                  {resolvedBranch || "Outpatient Clinic"}
-                  {clinicPhone ? ` · ${clinicPhone}` : ""}
-                  {clinicRegNo ? ` · Clinic Reg: ${clinicRegNo}` : ""}
+                  होमियोपॅथीक व अ‍ॅलोपॅथीक ॲडव्हान्स केअर सेंटर
                 </p>
+                {(resolvedBranch || clinicPhone || clinicRegNo) && (
+                  <p
+                    style={{
+                      margin: "2px 0 0",
+                      fontSize: "0.74rem",
+                      color: "#64748b",
+                      fontWeight: 500,
+                    }}
+                  >
+                    {[
+                      resolvedBranch,
+                      clinicPhone,
+                      clinicRegNo ? `Clinic Reg: ${clinicRegNo}` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                )}
               </div>
             </div>
           </div>
           <div className="doctor-meta" style={{ textAlign: "right" }}>
             <strong
               style={{
-                fontSize: "1.02rem",
+                fontSize: "1.05rem",
                 color: "#0f172a",
                 display: "block",
               }}
@@ -136,7 +155,7 @@ export const PrescriptionPaper = forwardRef<HTMLElement, PrescriptionPaperProps>
                 fontSize: "0.78rem",
               }}
             >
-              Reg. No: {resolvedReg}
+              रेजि. नं. {resolvedReg}
             </small>
           </div>
         </header>
@@ -155,24 +174,24 @@ export const PrescriptionPaper = forwardRef<HTMLElement, PrescriptionPaperProps>
           }}
         >
           <div>
-            <strong>Patient:</strong> {patientName || "—"}
+            <strong>रुग्णाचे नाव:</strong> {patientName || "—"}
           </div>
           <div>
-            <strong>Age / Gender:</strong>{" "}
+            <strong>वय / लिंग:</strong>{" "}
             {patientName ? `${patientAge ?? 0} Y / ${patientGender || "—"}` : "—"}
           </div>
           <div>
-            <strong>Date:</strong> {dateLabel}
+            <strong>दिनांक:</strong> {dateLabel}
           </div>
           <div>
-            <strong>Patient ID:</strong> {patientId || "—"}
+            <strong>रुग्ण आयडी:</strong> {patientId || "—"}
           </div>
           <div>
-            <strong>Diagnosis:</strong> {diagnosis || "—"}
+            <strong>निदान (Diagnosis):</strong> {diagnosis || "—"}
           </div>
           {followUpDate && (
             <div>
-              <strong>Follow-up:</strong> {followUpDate}
+              <strong>पुढील तपासणी:</strong> {followUpDate}
             </div>
           )}
         </div>
@@ -204,9 +223,9 @@ export const PrescriptionPaper = forwardRef<HTMLElement, PrescriptionPaperProps>
                   color: "#64748b",
                 }}
               >
-                <th style={{ padding: "6px 0" }}>Medicine</th>
-                <th style={{ padding: "6px 0" }}>Potency / Strength</th>
-                <th style={{ padding: "6px 0" }}>Dosage</th>
+                <th style={{ padding: "6px 0" }}>औषध (Medicine)</th>
+                <th style={{ padding: "6px 0" }}>पोटन्सी</th>
+                <th style={{ padding: "6px 0" }}>मात्रा (Dosage)</th>
               </tr>
             </thead>
             <tbody>
@@ -241,7 +260,7 @@ export const PrescriptionPaper = forwardRef<HTMLElement, PrescriptionPaperProps>
                   gap: 6,
                 }}
               >
-                <FlaskConical size={14} /> Prescribed Diagnostic Tests
+                <FlaskConical size={14} /> Prescribed Diagnostic Tests (लॅब चाचण्या)
               </div>
               <ul
                 style={{
@@ -275,7 +294,7 @@ export const PrescriptionPaper = forwardRef<HTMLElement, PrescriptionPaperProps>
                 borderRadius: 6,
               }}
             >
-              <strong>Instructions:</strong> {instructions}
+              <strong>सूचना (Instructions):</strong> {instructions}
             </div>
           )}
         </section>
@@ -292,11 +311,11 @@ export const PrescriptionPaper = forwardRef<HTMLElement, PrescriptionPaperProps>
         >
           <div style={{ fontSize: "0.75rem", color: "#64748b" }}>
             <div>
-              <strong>Hours:</strong>{" "}
+              <strong>तपासणी वेळ:</strong>{" "}
               {operatingHours?.trim() || "Configure in Clinic Settings"}
             </div>
             <div>
-              <strong>Address:</strong>{" "}
+              <strong>पत्ता:</strong>{" "}
               {clinicAddress?.trim() || "Configure in Clinic Settings"}
             </div>
           </div>
@@ -311,7 +330,7 @@ export const PrescriptionPaper = forwardRef<HTMLElement, PrescriptionPaperProps>
                 fontWeight: 600,
               }}
             >
-              {resolvedDoctor}
+              डॉक्टरांची स्वाक्षरी ({resolvedDoctor})
             </div>
           </div>
         </footer>
