@@ -28,6 +28,10 @@ export function AddPatientDrawer() {
     disease: "",
     allergies: "",
     previousTreatments: "",
+    bp: "",
+    heartRate: "",
+    weight: "",
+    temperature: "",
     emergencyName: "",
     emergencyRelation: "",
     emergencyMobile: "",
@@ -75,6 +79,24 @@ export function AddPatientDrawer() {
         .filter(Boolean)
         .join(" - ");
 
+      const bpVal = data.bp.trim();
+      const heartRateVal = data.heartRate.trim() ? Number(data.heartRate.trim()) : null;
+      const weightVal = data.weight.trim() ? Number(data.weight.trim()) : null;
+      const tempVal = data.temperature.trim() ? Number(data.temperature.trim()) : null;
+
+      if (
+        (heartRateVal !== null && Number.isNaN(heartRateVal)) ||
+        (weightVal !== null && Number.isNaN(weightVal)) ||
+        (tempVal !== null && Number.isNaN(tempVal))
+      ) {
+        notify("Vitals numeric values must be valid numbers.");
+        setSaving(false);
+        return;
+      }
+
+      const hasVitals =
+        Boolean(bpVal) || heartRateVal !== null || weightVal !== null || tempVal !== null;
+
       await createPatient({
         firstName: data.firstName,
         lastName: data.lastName,
@@ -94,6 +116,14 @@ export function AddPatientDrawer() {
         emergencyName: data.emergencyName || undefined,
         emergencyRelation: data.emergencyRelation || undefined,
         emergencyMobile: data.emergencyMobile || undefined,
+        vitals: hasVitals
+          ? {
+              bp: bpVal || undefined,
+              heartRate: heartRateVal !== null ? Math.round(heartRateVal) : null,
+              weight: weightVal,
+              temperature: tempVal,
+            }
+          : undefined,
         consents: {
           dataProcessing: dataProcessingConsent,
           medicalTreatment: treatmentConsent,
@@ -263,6 +293,63 @@ export function AddPatientDrawer() {
           placeholder="Medication and prior care"
         />
       </label>
+      <div
+        style={{
+          borderTop: "1px solid var(--line)",
+          paddingTop: "12px",
+          marginTop: "4px",
+          display: "grid",
+          gap: "12px",
+        }}
+      >
+        <div>
+          <span className="panel-kicker">VITALS</span>
+          <p style={{ fontSize: "0.82rem", color: "var(--muted)", marginTop: "2px" }}>
+            Latest observations (optional)
+          </p>
+        </div>
+        <div className="form-grid">
+          <label>
+            Blood Pressure (mmHg)
+            <input
+              value={data.bp}
+              onChange={(e) => update("bp", e.target.value)}
+              placeholder="e.g. 120/80"
+            />
+          </label>
+          <label>
+            Heart Rate (bpm)
+            <input
+              type="number"
+              value={data.heartRate}
+              onChange={(e) => update("heartRate", e.target.value)}
+              placeholder="e.g. 75"
+            />
+          </label>
+        </div>
+        <div className="form-grid">
+          <label>
+            Weight (kg)
+            <input
+              type="number"
+              step="0.1"
+              value={data.weight}
+              onChange={(e) => update("weight", e.target.value)}
+              placeholder="e.g. 68.5"
+            />
+          </label>
+          <label>
+            Temperature (°F)
+            <input
+              type="number"
+              step="0.1"
+              value={data.temperature}
+              onChange={(e) => update("temperature", e.target.value)}
+              placeholder="e.g. 98.6"
+            />
+          </label>
+        </div>
+      </div>
     </div>,
     <div className="drawer-form" key="emergency">
       <label>

@@ -47,6 +47,21 @@ export const createPatientSchema = z.object({
     .refine((v) => !v || /^[+\d][\d\s-]{6,19}$/.test(v), {
       message: "Invalid emergency mobile number.",
     }),
+  vitals: z
+    .object({
+      bp: z
+        .string()
+        .trim()
+        .max(20)
+        .optional()
+        .refine((v) => !v || /^\d{2,3}\s*\/\s*\d{2,3}$/.test(v), {
+          message: "Blood pressure must be in Systolic/Diastolic format (e.g. 120/80).",
+        }),
+      heartRate: z.number().int().min(20).max(280).nullable().optional(),
+      weight: z.number().min(0.5).max(500).nullable().optional(),
+      temperature: z.number().min(85).max(115).nullable().optional(),
+    })
+    .optional(),
 });
 
 export const updatePatientSchema = z.object({
@@ -87,6 +102,21 @@ export const updatePatientSchema = z.object({
     .refine((v) => !v || /^[+\d][\d\s-]{6,19}$/.test(v), {
       message: "Invalid emergency mobile number.",
     }),
+  vitals: z
+    .object({
+      bp: z
+        .string()
+        .trim()
+        .max(20)
+        .optional()
+        .refine((v) => !v || /^\d{2,3}\s*\/\s*\d{2,3}$/.test(v), {
+          message: "Blood pressure must be in Systolic/Diastolic format (e.g. 120/80).",
+        }),
+      heartRate: z.number().int().min(20).max(280).nullable().optional(),
+      weight: z.number().min(0.5).max(500).nullable().optional(),
+      temperature: z.number().min(85).max(115).nullable().optional(),
+    })
+    .optional(),
 });
 
 export const vitalsSchema = z.object({

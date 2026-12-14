@@ -205,6 +205,12 @@ export async function createPatient(data: {
   emergencyName?: string;
   emergencyRelation?: string;
   emergencyMobile?: string;
+  vitals?: {
+    bp?: string;
+    heartRate?: number | null;
+    weight?: number | null;
+    temperature?: number | null;
+  };
   consents?: {
     dataProcessing?: boolean;
     medicalTreatment?: boolean;
@@ -255,7 +261,7 @@ export async function createPatient(data: {
     for (let attempt = 0; attempt < 5; attempt++) {
       const patientNumber = `PAT-${new Date().getFullYear()}-${String(nextSeq + attempt).padStart(5, "0")}`;
       try {
-        return await tx.patient.create({
+        const createdPatient = await tx.patient.create({
           data: {
             clinicId: clinic.id,
             patientNumber,
@@ -280,6 +286,30 @@ export async function createPatient(data: {
             emergencyMobile: input.emergencyMobile || undefined,
           },
         });
+
+        const hasVitals =
+          input.vitals &&
+          Boolean(
+            input.vitals.bp ||
+              input.vitals.heartRate !== undefined && input.vitals.heartRate !== null ||
+              input.vitals.weight !== undefined && input.vitals.weight !== null ||
+              input.vitals.temperature !== undefined && input.vitals.temperature !== null
+          );
+
+        if (hasVitals && input.vitals) {
+          await tx.vitals.create({
+            data: {
+              patientId: createdPatient.id,
+              bp: input.vitals.bp || null,
+              heartRate: input.vitals.heartRate ?? null,
+              weight: input.vitals.weight ?? null,
+              temperature: input.vitals.temperature ?? null,
+              recordedBy: `${currentUser.firstName} ${currentUser.lastName}`,
+            },
+          });
+        }
+
+        return createdPatient;
       } catch (err: any) {
         if (err?.code === "P2002" && attempt < 4) continue;
         throw err;
