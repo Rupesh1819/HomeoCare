@@ -20,11 +20,13 @@ import {
   AlertCircle,
   ExternalLink,
   RefreshCw,
+  Trash2,
 } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel } from "@/components/ui/Panel";
 import { useAppStore } from "@/lib/store";
 import {
+  deletePendingLabOrder,
   getLabOrders,
   updateLabOrderStatus,
   uploadLabReport,
@@ -52,7 +54,8 @@ type LabOrder = {
   completedAt: string | null;
 };
 
-export function LabDashboardClient() {
+export function LabDashboardClient({ userRole }: { userRole?: string }) {
+  const isSuperAdmin = userRole === "SUPER_ADMIN";
   const { notify } = useAppStore();
   const [isPending, startTransition] = useTransition();
   const [orders, setOrders] = useState<LabOrder[]>([]);
@@ -112,6 +115,26 @@ export function LabDashboardClient() {
         notify(`Order status changed to ${newStatus.replace("_", " ")}.`);
       } catch (err: any) {
         notify(`Failed to update status: ${err.message || err}`);
+      }
+    });
+  };
+
+  const handleDeletePendingOrder = (order: LabOrder) => {
+    if (!isSuperAdmin || order.status !== "PENDING") return;
+    if (
+      !confirm(
+        `Delete pending lab order "${order.testName}" for ${order.patientName}?`
+      )
+    ) {
+      return;
+    }
+    startTransition(async () => {
+      try {
+        await deletePendingLabOrder(order.id);
+        setOrders((prev) => prev.filter((o) => o.id !== order.id));
+        notify("Pending lab order deleted.");
+      } catch (err: any) {
+        notify(`Failed to delete lab order: ${err.message || err}`);
       }
     });
   };
@@ -394,6 +417,18 @@ export function LabDashboardClient() {
                               onClick={() => handleOpenUploadModal(order)}
                             >
                               <Upload size={14} /> Complete &amp; Upload
+                            </button>
+                          )}
+
+                          {isSuperAdmin && isPendingStatus && (
+                            <button
+                              type="button"
+                              className="button button-secondary button-sm"
+                              style={{ color: "var(--red-600)", borderColor: "var(--red-200)" }}
+                              disabled={isPending}
+                              onClick={() => handleDeletePendingOrder(order)}
+                            >
+                              <Trash2 size={14} /> Delete
                             </button>
                           )}
 

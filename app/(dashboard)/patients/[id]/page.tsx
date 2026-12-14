@@ -10,7 +10,7 @@ export default async function PatientProfilePage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  await requirePageRole([
+  const user = await requirePageRole([
     "SUPER_ADMIN",
     "CLINIC_ADMIN",
     "DOCTOR",
@@ -246,5 +246,10 @@ export default async function PatientProfilePage({
     timeline: timelineRaw.map((x) => x.event),
   };
 
-  return <PatientProfile patient={serialized} />;
+  return (
+    <PatientProfile
+      patient={serialized}
+      canDeletePatient={user.role === "SUPER_ADMIN"}
+    />
+  );
 }

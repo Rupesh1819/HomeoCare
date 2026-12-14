@@ -326,8 +326,14 @@ export async function getStockTransactions() {
 }
 
 export async function getDispenseQueue() {
-  await requirePermission("inventory:read");
+  const currentUser = await requirePermission("inventory:read");
   const prescriptions = await prisma.prescription.findMany({
+    where: {
+      patient: {
+        clinicId: currentUser.clinicId,
+        isArchived: false,
+      },
+    },
     include: {
       patient: true,
       doctor: true,

@@ -363,6 +363,10 @@ export async function getPatientCount() {
 
 export async function deletePatient(dbId: string) {
   const currentUser = await requirePermission("patient:archive");
+  if (currentUser.role !== "SUPER_ADMIN") {
+    throw new Error("Forbidden: Only Super Admin can delete patient records.");
+  }
+
   const existing = await prisma.patient.findFirst({
     where: { id: dbId, clinicId: currentUser.clinicId },
     select: { id: true, firstName: true, lastName: true, patientNumber: true },
@@ -371,23 +375,99 @@ export async function deletePatient(dbId: string) {
     throw new Error("Patient not found.");
   }
 
-  const patient = await prisma.patient.update({
-    where: { id: existing.id },
-    data: { isArchived: true },
+  const cleanupSummary = await prisma.$transaction(async (tx) => {
+    const patient = await tx.patient.update({
+      where: { id: existing.id },
+      data: { isArchived: true },
+    });
+
+    const deletedLabOrders = await tx.labOrder.deleteMany({
+      where: {
+        patientId: existing.id,
+        status: { in: ["PENDING", "IN_PROGRESS"] },
+      },
+    });
+
+    const patientPrescriptions = await tx.prescription.findMany({
+      where: { patientId: existing.id },
+      select: { id: true, prescriptionNo: true },
+    });
+    const rxNos = patientPrescriptions.map((r) => r.prescriptionNo);
+    const dispensedTxs =
+      rxNos.length > 0
+        ? await tx.stockTransaction.findMany({
+            where: {
+              type: "DISPENSE",
+              reference: { in: rxNos },
+            },
+            select: { reference: true },
+          })
+        : [];
+    const dispensedSet = new Set(
+      dispensedTxs.map((t) => t.reference).filter((r): r is string => Boolean(r))
+    );
+    const pendingRxIds = patientPrescriptions
+      .filter((r) => !dispensedSet.has(r.prescriptionNo))
+      .map((r) => r.id);
+
+    const deletedPrescriptions =
+      pendingRxIds.length > 0
+        ? await tx.prescription.deleteMany({
+            where: { id: { in: pendingRxIds } },
+          })
+        : { count: 0 };
+
+    const cancelledAppointments = await tx.appointment.updateMany({
+      where: {
+        patientId: existing.id,
+        status: { in: ["SCHEDULED", "CONFIRMED", "WAITING"] },
+      },
+      data: { status: "CANCELLED" },
+    });
+
+    const deletedFollowUps = await tx.followUp.deleteMany({
+      where: {
+        patientId: existing.id,
+        status: { in: ["UPCOMING", "DUE", "OVERDUE"] },
+      },
+    });
+
+    const deletedPendingInvoices = await tx.invoice.deleteMany({
+      where: {
+        patientId: existing.id,
+        status: "PENDING",
+        payments: { none: {} },
+      },
+    });
+
+    return {
+      patient,
+      deletedLabOrders: deletedLabOrders.count,
+      deletedPrescriptions: deletedPrescriptions.count,
+      cancelledAppointments: cancelledAppointments.count,
+      deletedFollowUps: deletedFollowUps.count,
+      deletedPendingInvoices: deletedPendingInvoices.count,
+    };
   });
+
+  const { patient, ...counts } = cleanupSummary;
 
   await logAudit("PATIENT_DELETED", "Patient", patient.id, {
     name: `${patient.firstName} ${patient.lastName}`,
     patientNumber: patient.patientNumber,
     archived: true,
+    ...counts,
   });
 
   revalidatePath("/patients");
+  revalidatePath(`/patients/${patient.patientNumber}`);
   revalidatePath("/treatments");
   revalidatePath("/prescriptions");
   revalidatePath("/appointments");
   revalidatePath("/follow-ups");
   revalidatePath("/lab-dashboard");
+  revalidatePath("/inventory");
+  revalidatePath("/billing");
   revalidatePath("/reports");
   revalidatePath("/");
   return { success: true };

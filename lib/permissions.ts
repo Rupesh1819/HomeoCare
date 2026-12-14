@@ -23,6 +23,7 @@ export type Permission =
   | "lab:catalog"
   | "lab:order_read"
   | "lab:order_write"
+  | "lab:order_delete"
   | "report:read"
   | "report:write"
   | "billing:read"
@@ -50,7 +51,6 @@ const ALL_STAFF_PERMISSIONS: Permission[] = [
   "dashboard:view",
   "patient:read",
   "patient:write",
-  "patient:archive",
   "appointment:read",
   "appointment:write",
   "appointment:delete",
@@ -90,14 +90,18 @@ const ALL_STAFF_PERMISSIONS: Permission[] = [
   "backup:manage",
 ];
 
+const SUPER_ADMIN_ONLY_PERMISSIONS: Permission[] = [
+  "patient:archive",
+  "lab:order_delete",
+];
+
 export const ROLE_PERMISSIONS: Record<StaffRole, Permission[]> = {
-  SUPER_ADMIN: ALL_STAFF_PERMISSIONS,
+  SUPER_ADMIN: [...ALL_STAFF_PERMISSIONS, ...SUPER_ADMIN_ONLY_PERMISSIONS],
   CLINIC_ADMIN: ALL_STAFF_PERMISSIONS,
   DOCTOR: [
     "dashboard:view",
     "patient:read",
     "patient:write",
-    "patient:archive",
     "appointment:read",
     "appointment:write",
     "appointment:delete",

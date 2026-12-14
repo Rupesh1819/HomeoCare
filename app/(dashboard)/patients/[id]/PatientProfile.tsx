@@ -160,7 +160,13 @@ type PatientData = {
   timeline?: TimelineEvent[];
 };
 
-export function PatientProfile({ patient }: { patient: PatientData }) {
+export function PatientProfile({
+  patient,
+  canDeletePatient = false,
+}: {
+  patient: PatientData;
+  canDeletePatient?: boolean;
+}) {
   const { notify } = useAppStore();
   const router = useRouter();
   const [editingPatient, setEditingPatient] = useState(false);
@@ -247,30 +253,32 @@ export function PatientProfile({ patient }: { patient: PatientData }) {
           >
             <Pencil size={16} /> Edit record
           </button>
-          <button
-            className="button button-secondary"
-            style={{ color: "var(--red-600)", borderColor: "var(--red-200)" }}
-            disabled={isDeleting}
-            onClick={async () => {
-              if (
-                confirm(
-                  `Are you sure you want to delete ${patient.name}? This will hide them from the active patients list.`
-                )
-              ) {
-                setIsDeleting(true);
-                try {
-                  await deletePatient(patient.dbId);
-                  notify("Patient successfully deleted.");
-                  router.push("/patients");
-                } catch (err: any) {
-                  notify(`Failed to delete: ${err.message || err}`);
-                  setIsDeleting(false);
+          {canDeletePatient && (
+            <button
+              className="button button-secondary"
+              style={{ color: "var(--red-600)", borderColor: "var(--red-200)" }}
+              disabled={isDeleting}
+              onClick={async () => {
+                if (
+                  confirm(
+                    `Are you sure you want to delete ${patient.name}? This will archive the patient and remove all pending lab orders, prescriptions, appointments, and follow-ups.`
+                  )
+                ) {
+                  setIsDeleting(true);
+                  try {
+                    await deletePatient(patient.dbId);
+                    notify("Patient and pending records deleted.");
+                    router.push("/patients");
+                  } catch (err: any) {
+                    notify(`Failed to delete: ${err.message || err}`);
+                    setIsDeleting(false);
+                  }
                 }
-              }
-            }}
-          >
-            <Trash2 size={16} /> {isDeleting ? "Deleting..." : "Delete patient"}
-          </button>
+              }}
+            >
+              <Trash2 size={16} /> {isDeleting ? "Deleting..." : "Delete patient"}
+            </button>
+          )}
         </div>
       </div>
 

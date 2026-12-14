@@ -76,6 +76,22 @@ test("RBAC: Least privilege per clinical & operational staff role", () => {
   assert.equal(hasPermission("RECEPTIONIST", "prescription:delete"), false);
   assert.equal(hasPermission("PHARMACIST", "prescription:delete"), false);
   assert.equal(hasPermission("ACCOUNTANT", "appointment:delete"), false);
+
+  // Only SUPER_ADMIN can delete patient records or pending lab orders
+  assert.equal(hasPermission("SUPER_ADMIN", "patient:archive"), true);
+  assert.equal(hasPermission("SUPER_ADMIN", "lab:order_delete"), true);
+  for (const role of [
+    "CLINIC_ADMIN",
+    "DOCTOR",
+    "RECEPTIONIST",
+    "ACCOUNTANT",
+    "LAB_TECHNICIAN",
+    "PHARMACIST",
+    "PATIENT",
+  ] as const) {
+    assert.equal(hasPermission(role, "patient:archive"), false, `${role} must not have patient:archive`);
+    assert.equal(hasPermission(role, "lab:order_delete"), false, `${role} must not have lab:order_delete`);
+  }
 });
 
 test("Feature flags keep Video, AI, Online Payments & un-migrated schema gated", () => {

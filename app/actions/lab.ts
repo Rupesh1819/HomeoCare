@@ -192,6 +192,7 @@ export async function getLabOrders(filters?: {
 
   const where: any = {
     clinicId: currentUser.clinicId,
+    patient: { isArchived: false },
   };
 
   if (filters?.status && filters.status !== "ALL") {
@@ -292,6 +293,44 @@ export async function updateLabOrderStatus(orderId: string, status: "PENDING" | 
   revalidatePath("/patients");
   revalidatePath("/prescriptions");
   return order;
+}
+
+export async function deletePendingLabOrder(orderId: string) {
+  const currentUser = await requirePermission("lab:order_delete");
+  if (currentUser.role !== "SUPER_ADMIN") {
+    throw new Error("Forbidden: Only Super Admin can delete pending lab orders.");
+  }
+
+  const existing = await prisma.labOrder.findFirst({
+    where: { id: orderId, clinicId: currentUser.clinicId },
+    include: {
+      patient: { select: { patientNumber: true } },
+      labTest: { select: { name: true } },
+    },
+  });
+  if (!existing) {
+    throw new Error("Lab order not found for your clinic.");
+  }
+  if (existing.status !== "PENDING") {
+    throw new Error("Only pending lab orders can be deleted.");
+  }
+
+  await prisma.labOrder.delete({
+    where: { id: existing.id },
+  });
+
+  await logAudit("LAB_ORDER_DELETED", "LabOrder", existing.id, {
+    testName: existing.labTest?.name,
+    patientId: existing.patientId,
+    status: existing.status,
+  });
+
+  revalidatePath("/lab-dashboard");
+  revalidatePath("/patients");
+  revalidatePath(`/patients/${existing.patient.patientNumber}`);
+  revalidatePath("/prescriptions");
+  revalidatePath("/");
+  return { success: true };
 }
 
 export async function uploadLabReport(formData: FormData) {
