@@ -183,6 +183,7 @@ export function Sidebar({
                       className={`nav-item ${active ? "nav-item-active" : ""}`}
                       key={item.href}
                       href={item.href}
+                      prefetch={false}
                       onClick={onClose}
                     >
                       <Icon size={18} />

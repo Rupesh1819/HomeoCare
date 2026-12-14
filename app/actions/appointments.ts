@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 import { createNotification } from "./notifications";
 import { requirePermission } from "@/lib/permissions";
-import { logAudit } from "@/lib/audit";
+import { logAudit, logAuditNonBlocking } from "@/lib/audit";
 import { getPrimaryBranch, getPrimaryClinic } from "@/lib/clinic";
 import { isVideoConsultationEnabled } from "@/lib/feature-flags";
 import type { Prisma, PrismaClient } from "@prisma/client";
@@ -152,9 +152,35 @@ export async function getAppointments(
       patient: { isArchived: false },
       ...(doctorId ? { doctorId } : {}),
     },
-    include: {
-      patient: true,
-      doctor: { include: { user: true } },
+    select: {
+      id: true,
+      appointmentNumber: true,
+      patientId: true,
+      doctorId: true,
+      scheduledAt: true,
+      durationMin: true,
+      mode: true,
+      status: true,
+      reason: true,
+      notes: true,
+      patient: {
+        select: {
+          patientNumber: true,
+          firstName: true,
+          lastName: true,
+          mobile: true,
+        },
+      },
+      doctor: {
+        select: {
+          user: {
+            select: {
+              firstName: true,
+              lastName: true,
+            },
+          },
+        },
+      },
     },
     orderBy: { scheduledAt: "asc" },
   });
@@ -196,7 +222,7 @@ export async function getAppointments(
     };
   });
 
-  await logAudit("APPOINTMENT_LIST_VIEWED", "Appointment", undefined, {
+  await logAuditNonBlocking("APPOINTMENT_LIST_VIEWED", "Appointment", undefined, {
     count: result.length,
     view,
     filteredByDoctor: Boolean(doctorId),

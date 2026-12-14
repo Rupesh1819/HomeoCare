@@ -34,6 +34,7 @@ export function BottomNav() {
           <Link
             key={tab.href}
             href={tab.href}
+            prefetch={false}
             className={`bottom-nav-item ${active ? "bottom-nav-active" : ""}`}
           >
             <Icon size={22} />

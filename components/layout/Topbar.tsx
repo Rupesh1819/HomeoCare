@@ -67,7 +67,10 @@ export function Topbar({
     if (!initialNotifications) {
       fetchAlerts();
     }
-    const interval = setInterval(fetchAlerts, 60000); // 60 seconds polling
+    const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      fetchAlerts();
+    }, 60000); // 60 seconds polling while tab is visible
     return () => clearInterval(interval);
   }, [initialProfile, initialNotifications]);
 

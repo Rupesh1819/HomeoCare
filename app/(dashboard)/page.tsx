@@ -8,7 +8,7 @@ import {
   UsersRound,
 } from "lucide-react";
 import Link from "next/link";
-import { getPatients, getPatientCount } from "@/app/actions/patients";
+import { getRecentPatients, getPatientCount } from "@/app/actions/patients";
 import { getAppointments, getTodayAppointmentCount } from "@/app/actions/appointments";
 import { getActiveTreatmentCount } from "@/app/actions/treatments";
 import { getFollowUpCounts } from "@/app/actions/follow-ups";
@@ -16,7 +16,7 @@ import { getAnalyticsData } from "@/app/actions/analytics";
 import { getLabOrders } from "@/app/actions/lab";
 import { getInventoryStats, getDispenseQueue } from "@/app/actions/inventory";
 import { MetricCard } from "@/components/ui/MetricCard";
-import { DashboardCharts } from "@/components/dashboard/DashboardCharts";
+import { LazyDashboardCharts } from "@/components/dashboard/LazyDashboardCharts";
 import { Panel } from "@/components/ui/Panel";
 import { ALL_STAFF_ROLES, requirePageRole } from "@/lib/auth";
 
@@ -178,7 +178,7 @@ export default async function DashboardPage() {
   }
 
   const [
-    patients,
+    recentPatients,
     appointments,
     patientCount,
     appointmentCount,
@@ -186,7 +186,7 @@ export default async function DashboardPage() {
     followUpCounts,
     analytics,
   ] = await Promise.all([
-    getPatients(),
+    getRecentPatients(4),
     getAppointments(),
     getPatientCount(),
     getTodayAppointmentCount(),
@@ -194,8 +194,6 @@ export default async function DashboardPage() {
     getFollowUpCounts(),
     getAnalyticsData("monthly"),
   ]);
-
-  const recentPatients = patients.slice(0, 4);
 
   return (
     <div className="page-stack">
@@ -249,7 +247,7 @@ export default async function DashboardPage() {
         />
       </div>
 
-      <DashboardCharts
+      <LazyDashboardCharts
         appointments={appointments}
         recentPatients={recentPatients}
         totalPatients={patientCount}

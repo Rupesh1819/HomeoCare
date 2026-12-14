@@ -1,6 +1,7 @@
 "use server";
 
 import { headers } from "next/headers";
+import { after } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
 import { getPrimaryClinic } from "@/lib/clinic";
@@ -21,6 +22,16 @@ async function getRequestMetadata(): Promise<{
   }
 }
 
+async function resolveAuditContext() {
+  const [currentUser, reqMeta] = await Promise.all([
+    getCurrentUser(),
+    getRequestMetadata(),
+  ]);
+  const clinicId =
+    currentUser?.clinicId || (await getPrimaryClinic(prisma))?.id || null;
+  return { currentUser, reqMeta, clinicId };
+}
+
 export async function logAudit(
   action: string,
   entity: string,
@@ -28,17 +39,12 @@ export async function logAudit(
   metadata?: Record<string, any>
 ) {
   try {
-    const [currentUser, reqMeta] = await Promise.all([
-      getCurrentUser(),
-      getRequestMetadata(),
-    ]);
-    const clinic = await getPrimaryClinic(prisma, currentUser?.clinicId);
-
-    if (!clinic) return;
+    const { currentUser, reqMeta, clinicId } = await resolveAuditContext();
+    if (!clinicId) return;
 
     await prisma.auditLog.create({
       data: {
-        clinicId: clinic.id,
+        clinicId,
         userId: currentUser?.id || null,
         action,
         entity,
@@ -51,6 +57,49 @@ export async function logAudit(
   } catch (err) {
     // Audit logging should never crash the main operation
     console.error("Audit log error:", err);
+  }
+}
+
+/**
+ * Records read-path audit events after the response is flushed so UI reads
+ * do not block on an AuditLog database INSERT.
+ */
+export async function logAuditNonBlocking(
+  action: string,
+  entity: string,
+  entityId?: string,
+  metadata?: Record<string, any>
+) {
+  try {
+    const { currentUser, reqMeta, clinicId } = await resolveAuditContext();
+    if (!clinicId) return;
+
+    const writeAudit = async () => {
+      try {
+        await prisma.auditLog.create({
+          data: {
+            clinicId,
+            userId: currentUser?.id || null,
+            action,
+            entity,
+            entityId: entityId || undefined,
+            metadata: metadata || undefined,
+            ipAddress: reqMeta.ipAddress,
+            userAgent: reqMeta.userAgent,
+          },
+        });
+      } catch (err) {
+        console.error("Audit log error:", err);
+      }
+    };
+
+    try {
+      after(writeAudit);
+    } catch {
+      void writeAudit();
+    }
+  } catch (err) {
+    console.error("Audit log setup error:", err);
   }
 }
 

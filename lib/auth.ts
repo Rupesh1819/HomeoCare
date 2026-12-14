@@ -75,6 +75,7 @@ export const getCurrentUser = cache(async (): Promise<AuthenticatedUser | null> 
 
   // Strictly block partial AAL1 sessions when MFA step-up (AAL2) is required
   // and fail closed if the assurance check itself errors.
+  let aalCurrentLevel: string | null = null;
   try {
     const { data: aalData, error: aalError } =
       await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
@@ -85,6 +86,7 @@ export const getCurrentUser = cache(async (): Promise<AuthenticatedUser | null> 
     ) {
       return null;
     }
+    aalCurrentLevel = aalData.currentLevel;
   } catch (err) {
     console.error("[auth] Failed validating MFA assurance level:", err);
     return null;
@@ -114,12 +116,8 @@ export const getCurrentUser = cache(async (): Promise<AuthenticatedUser | null> 
   const isOwner = dbUser.email === "doctor@bhagavaticlinic.in";
   const resolvedRole: UserRole = isOwner ? "SUPER_ADMIN" : dbUser.role;
 
-  if (requiresPrivilegedMfaEnrollment(resolvedRole)) {
-    const { data: aalData, error: aalError } =
-      await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-    if (aalError || aalData?.currentLevel !== "aal2") {
-      return null;
-    }
+  if (requiresPrivilegedMfaEnrollment(resolvedRole) && aalCurrentLevel !== "aal2") {
+    return null;
   }
 
   return {

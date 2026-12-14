@@ -2,7 +2,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-import { logAudit } from "@/lib/audit";
+import { logAudit, logAuditNonBlocking } from "@/lib/audit";
 import { createNotification } from "./notifications";
 import { requirePermission } from "@/lib/permissions";
 import { getPrimaryClinic } from "@/lib/clinic";
@@ -25,11 +25,24 @@ export async function getPatients(query?: string, status?: string) {
 
   const patients = await prisma.patient.findMany({
     where,
-    include: {
+    select: {
+      id: true,
+      patientNumber: true,
+      firstName: true,
+      lastName: true,
+      dateOfBirth: true,
+      gender: true,
+      mobile: true,
+      email: true,
+      disease: true,
+      chiefComplaint: true,
+      allergyHistory: true,
+      updatedAt: true,
       followUps: {
         where: { status: { notIn: ["COMPLETED", "CANCELLED"] } },
         orderBy: { dueAt: "asc" },
         take: 1,
+        select: { dueAt: true },
       },
     },
     orderBy: { createdAt: "desc" },
@@ -89,12 +102,44 @@ export async function getPatients(query?: string, status?: string) {
       ? mapped.filter((p) => p.status === status)
       : mapped;
 
-  await logAudit("PATIENT_LIST_VIEWED", "Patient", undefined, {
+  await logAuditNonBlocking("PATIENT_LIST_VIEWED", "Patient", undefined, {
     count: result.length,
     filtered: Boolean(query || (status && status !== "All")),
   });
 
   return result;
+}
+
+export async function getRecentPatients(limit = 4) {
+  await requirePermission("patient:read");
+  const patients = await prisma.patient.findMany({
+    where: { isArchived: false },
+    select: {
+      patientNumber: true,
+      firstName: true,
+      lastName: true,
+      disease: true,
+      chiefComplaint: true,
+      updatedAt: true,
+    },
+    orderBy: { createdAt: "desc" },
+    take: limit,
+  });
+
+  return patients.map((p) => ({
+    id: p.patientNumber,
+    name: `${p.firstName} ${p.lastName}`,
+    initials: `${p.firstName[0] || ""}${p.lastName[0] || ""}`.toUpperCase(),
+    condition: p.disease || p.chiefComplaint || "",
+    lastVisit: p.updatedAt.toLocaleDateString("en-IN", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    }),
+    color: ["#dbeafe", "#dcfce7", "#f3e8ff", "#fee2e2", "#fef3c7", "#cffafe"][
+      Math.abs(p.firstName.charCodeAt(0) || 0) % 6
+    ],
+  }));
 }
 
 export async function getPatientById(patientNumber: string) {

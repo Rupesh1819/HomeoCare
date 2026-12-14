@@ -1,5 +1,6 @@
 "use server";
 
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/permissions";
 
@@ -62,26 +63,41 @@ export async function getAnalyticsData(period: AnalyticsPeriod = "monthly") {
   const rangeStart = buckets[0].start < startOfLastMonth ? buckets[0].start : startOfLastMonth;
   const rangeEnd = buckets[buckets.length - 1].end;
 
+  const invBucketSql = buckets.map(
+    (b, idx) =>
+      Prisma.sql`COALESCE(SUM("total") FILTER (WHERE "createdAt" >= ${b.start} AND "createdAt" <= ${b.end}), 0)::float8 AS ${Prisma.raw(`"b${idx}"`)}`
+  );
+  const ptBucketSql = buckets.map(
+    (b, idx) =>
+      Prisma.sql`COUNT(*) FILTER (WHERE "createdAt" >= ${b.start} AND "createdAt" <= ${b.end})::int AS ${Prisma.raw(`"b${idx}"`)}`
+  );
+
   const [
-    allInvoicesInRange,
-    allPatientsInRange,
+    invoiceAggRows,
+    patientAggRows,
     allTimeInvoicesSum,
     appointmentGroups,
     followUpGroups,
     patientsWithDisease,
     doctors,
+    doctorApptGroups,
   ] = await Promise.all([
-    prisma.invoice.findMany({
-      where: {
-        createdAt: { gte: rangeStart, lte: rangeEnd },
-        status: { not: "REFUNDED" },
-      },
-      select: { total: true, createdAt: true },
-    }),
-    prisma.patient.findMany({
-      where: { createdAt: { gte: rangeStart, lte: rangeEnd }, isArchived: false },
-      select: { createdAt: true },
-    }),
+    prisma.$queryRaw<Record<string, number>[]>`
+      SELECT
+        COALESCE(SUM("total") FILTER (WHERE "createdAt" >= ${startOfThisMonth}), 0)::float8 AS "thisMonth",
+        COALESCE(SUM("total") FILTER (WHERE "createdAt" >= ${startOfLastMonth} AND "createdAt" < ${startOfThisMonth}), 0)::float8 AS "lastMonth",
+        ${Prisma.join(invBucketSql)}
+      FROM "Invoice"
+      WHERE "createdAt" >= ${rangeStart} AND "createdAt" <= ${rangeEnd} AND "status" <> 'REFUNDED'
+    `,
+    prisma.$queryRaw<Record<string, number>[]>`
+      SELECT
+        COUNT(*) FILTER (WHERE "createdAt" >= ${startOfThisMonth})::int AS "thisMonth",
+        COUNT(*) FILTER (WHERE "createdAt" >= ${startOfLastMonth} AND "createdAt" < ${startOfThisMonth})::int AS "lastMonth",
+        ${Prisma.join(ptBucketSql)}
+      FROM "Patient"
+      WHERE "createdAt" >= ${rangeStart} AND "createdAt" <= ${rangeEnd} AND "isArchived" = false
+    `,
     prisma.invoice.aggregate({
       where: { status: { not: "REFUNDED" } },
       _sum: { total: true },
@@ -107,21 +123,21 @@ export async function getAnalyticsData(period: AnalyticsPeriod = "monthly") {
         lastName: true,
         _count: { select: { treatments: true, prescriptions: true } },
         doctor: {
-          select: {
-            id: true,
-            appointments: { select: { status: true } },
-          },
+          select: { id: true },
         },
       },
     }),
+    prisma.appointment.groupBy({
+      by: ["doctorId", "status"],
+      _count: { _all: true },
+    }),
   ]);
 
-  let thisMonthPatients = 0;
-  let lastMonthPatients = 0;
-  for (const pt of allPatientsInRange) {
-    if (pt.createdAt >= startOfThisMonth) thisMonthPatients += 1;
-    else if (pt.createdAt >= startOfLastMonth && pt.createdAt < startOfThisMonth) lastMonthPatients += 1;
-  }
+  const invAgg = invoiceAggRows[0] || {};
+  const ptAgg = patientAggRows[0] || {};
+
+  const thisMonthPatients = Number(ptAgg.thisMonth || 0);
+  const lastMonthPatients = Number(ptAgg.lastMonth || 0);
 
   let patientGrowth = 0;
   if (lastMonthPatients > 0) {
@@ -130,13 +146,8 @@ export async function getAnalyticsData(period: AnalyticsPeriod = "monthly") {
     patientGrowth = 100;
   }
 
-  let thisMonthRevenue = 0;
-  let lastMonthRevenue = 0;
-  for (const inv of allInvoicesInRange) {
-    const val = Number(inv.total || 0);
-    if (inv.createdAt >= startOfThisMonth) thisMonthRevenue += val;
-    else if (inv.createdAt >= startOfLastMonth && inv.createdAt < startOfThisMonth) lastMonthRevenue += val;
-  }
+  const thisMonthRevenue = Number(invAgg.thisMonth || 0);
+  const lastMonthRevenue = Number(invAgg.lastMonth || 0);
 
   let revenueGrowth = 0;
   if (lastMonthRevenue > 0) {
@@ -173,21 +184,11 @@ export async function getAnalyticsData(period: AnalyticsPeriod = "monthly") {
   const followUpSuccess =
     totalFollowUps > 0 ? ((completedFollowUps / totalFollowUps) * 100).toFixed(1) : "0.0";
 
-  const revenueData = buckets.map((b) => {
-    const bStart = b.start.getTime();
-    const bEnd = b.end.getTime();
-    let rev = 0;
-    let pts = 0;
-    for (const inv of allInvoicesInRange) {
-      const t = inv.createdAt.getTime();
-      if (t >= bStart && t <= bEnd) rev += Number(inv.total || 0);
-    }
-    for (const pt of allPatientsInRange) {
-      const t = pt.createdAt.getTime();
-      if (t >= bStart && t <= bEnd) pts += 1;
-    }
-    return { name: b.name, revenue: rev, patients: pts };
-  });
+  const revenueData = buckets.map((b, idx) => ({
+    name: b.name,
+    revenue: Number(invAgg[`b${idx}`] || 0),
+    patients: Number(ptAgg[`b${idx}`] || 0),
+  }));
 
   const totalPatientsWithDisease = patientsWithDisease.reduce(
     (acc, curr) => acc + curr._count._all,
@@ -216,11 +217,20 @@ export async function getAnalyticsData(period: AnalyticsPeriod = "monthly") {
     }
   }
 
+  const doctorApptMap = new Map<string, { total: number; completed: number }>();
+  for (const g of doctorApptGroups) {
+    const entry = doctorApptMap.get(g.doctorId) || { total: 0, completed: 0 };
+    entry.total += g._count._all;
+    if (g.status === "COMPLETED") entry.completed += g._count._all;
+    doctorApptMap.set(g.doctorId, entry);
+  }
+
   const doctorPerformance = doctors.map((doc) => {
-    const appts = doc.doctor?.appointments || [];
-    const completedCount = appts.filter((a) => a.status === "COMPLETED").length;
+    const stats = doc.doctor?.id ? doctorApptMap.get(doc.doctor.id) : undefined;
+    const totalAppts = stats?.total || 0;
+    const completedCount = stats?.completed || 0;
     const rate =
-      appts.length > 0 ? `${Math.round((completedCount / appts.length) * 100)}%` : "—";
+      totalAppts > 0 ? `${Math.round((completedCount / totalAppts) * 100)}%` : "—";
     const totalCases = doc._count.treatments + doc._count.prescriptions;
 
     return {
