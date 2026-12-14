@@ -2,7 +2,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-import { logAudit } from "@/lib/audit";
+import { logAudit, logAuditNonBlocking } from "@/lib/audit";
 import { createAdminClient } from "@/lib/supabase/server";
 import { requirePermission } from "@/lib/permissions";
 import { getPrimaryClinic } from "@/lib/clinic";
@@ -223,11 +223,42 @@ export async function getLabOrders(filters?: {
 
   const orders = await prisma.labOrder.findMany({
     where,
-    include: {
-      patient: true,
-      doctor: true,
-      labTest: true,
-      prescription: true,
+    select: {
+      id: true,
+      patientId: true,
+      status: true,
+      notes: true,
+      reportUrl: true,
+      reportStoragePath: true,
+      uploadedBy: true,
+      orderedAt: true,
+      completedAt: true,
+      patient: {
+        select: {
+          firstName: true,
+          lastName: true,
+          patientNumber: true,
+          mobile: true,
+        },
+      },
+      doctor: {
+        select: {
+          firstName: true,
+          lastName: true,
+        },
+      },
+      labTest: {
+        select: {
+          name: true,
+          category: true,
+          price: true,
+        },
+      },
+      prescription: {
+        select: {
+          prescriptionNo: true,
+        },
+      },
     },
     orderBy: { orderedAt: "desc" },
     take: 100,
@@ -260,7 +291,7 @@ export async function getLabOrders(filters?: {
     completedAt: o.completedAt ? o.completedAt.toISOString() : null,
   }));
 
-  await logAudit("LAB_ORDER_LIST_VIEWED", "LabOrder", undefined, {
+  await logAuditNonBlocking("LAB_ORDER_LIST_VIEWED", "LabOrder", undefined, {
     count: result.length,
     filtered: Boolean(filters?.search || (filters?.status && filters.status !== "ALL")),
   });

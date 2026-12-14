@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import {
   Search,
   FlaskConical,
@@ -54,12 +54,19 @@ type LabOrder = {
   completedAt: string | null;
 };
 
-export function LabDashboardClient({ userRole }: { userRole?: string }) {
+export function LabDashboardClient({
+  userRole,
+  initialOrders = [],
+}: {
+  userRole?: string;
+  initialOrders?: LabOrder[];
+}) {
   const isSuperAdmin = userRole === "SUPER_ADMIN";
   const { notify } = useAppStore();
   const [isPending, startTransition] = useTransition();
-  const [orders, setOrders] = useState<LabOrder[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [orders, setOrders] = useState<LabOrder[]>(initialOrders);
+  const [loading, setLoading] = useState(initialOrders.length === 0);
+  const hasHydratedInitial = useRef(initialOrders.length > 0);
 
   // Filters
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
@@ -90,13 +97,17 @@ export function LabDashboardClient({ userRole }: { userRole?: string }) {
   };
 
   useEffect(() => {
-    fetchOrders();
-    const interval = setInterval(() => fetchOrders(true), 15000);
-    const onFocus = () => fetchOrders(true);
-    window.addEventListener("focus", onFocus);
+    if (hasHydratedInitial.current && statusFilter === "ALL" && !todayOnly && !searchQuery) {
+      hasHydratedInitial.current = false;
+    } else {
+      fetchOrders();
+    }
+    const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      fetchOrders(true);
+    }, 45000);
     return () => {
       clearInterval(interval);
-      window.removeEventListener("focus", onFocus);
     };
   }, [statusFilter, todayOnly]);
 
